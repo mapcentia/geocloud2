@@ -19,9 +19,11 @@ and this project adheres to [CalVer](https://calver.org/).
 - Column settings on `GET`/`PATCH /api/v4/meta` (`fields`): `desc`, `mouseover`, `searchable`, `filter`, `not_exportable`, `autocomplete`, `conflict`, `link`, `ignore`, `image`, `content`, `link_prefix`, `link_suffix` and `template`, as in the structure editor of the old GUI. Names are snake_case in the API (`skip_conflict`, `wms_source`, `link_prefix`); they are stored under their legacy names, as `fields` is stored as `fieldconf`. A column with `ignore` stays listed on the token route, so it can be switched back.
 
 ### Changed
+- `ndjson` from the SQL API (`/api/v2/sql`, `/api/v4/sql`) writes coordinates with 6 decimals instead of 9. That is about 10 cm in degrees, and makes a streamed layer roughly a fifth smaller (a third when gzipped). The other formats are unchanged.
 - The symbol definitions in a generated mapfile are written from the same list the new endpoint serves. The symbols are the same; the text differs in spacing and keyword case, so a regenerated mapfile shows a diff there.
 
 ### Fixed
+- `ndjson` and `ccsv` from `/api/v2/sql` were held back and sent in one piece when the query had finished, so a client could not draw features while they arrived. They are now sent as the rows are read, as `/api/v4/sql` already did.
 - `PATCH /api/v4/meta` with a column setting but without `properties` for that column overwrote the column's stored properties.
 - An edit that a LIMIT rule applies to failed with `column ... specified more than once` when the statement returned more than one column: every insert, update and delete through WFS-T and the Feature API on a table with workflow, and SQL API statements with a `RETURNING` list.
 - Workflow did not work in a database where the `hstore` extension is installed in the `settings` schema, which is the case for databases made from the template: enabling it failed, and so did edits and reads of a workflow table. The migration moves the extension to `public`. Run it before using workflow.

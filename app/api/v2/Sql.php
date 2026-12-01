@@ -309,11 +309,22 @@ class Sql extends Controller
                 $this->cacheInfo["tags"] = $CachedString->getTags();
                 $this->cacheInfo["signature"] = md5(serialize($this->data));
             } else {
+                $format = Input::get('format') ?: "geojson";
+                // ndjson and ccsv are written to the client row by row by the model
+                // and the request ends right after (the empty-response exit below),
+                // so there is nothing to capture for the cache. Capturing them anyway
+                // held the whole result in memory and released it on exit: a client
+                // that draws features as they arrive got them all at the very end.
+                // The model's ob_flush() only reaches one buffer level, so the outer
+                // ones (index.php, php.ini output_buffering) are closed here as well.
+                if (in_array($format, ["ndjson", "ccsv"])) {
+                    while (ob_get_level() > 0 && ob_end_flush()) ;
+                }
                 ob_start();
                 $this->response = $this->api->sql(
                     q: $this->q,
                     clientEncoding: $clientEncoding,
-                    format: Input::get('format') ?: "geojson",
+                    format: $format,
                     geoformat: Input::get('geoformat') ?: null,
                     csvAllToStr: Input::get('allstr') ?: false,
                     aliasesFrom: Input::get('alias') ?: null,
