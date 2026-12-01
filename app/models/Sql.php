@@ -248,11 +248,12 @@ class Sql extends Model
                 if ($format == "ndjson") {
                     // ndjson is the format a map client streams whole layers in, and
                     // coordinates are most of its bytes. ST_AsGeoJSON writes 9 decimals
-                    // by default; 6 is about 10 cm in degrees and far below any
-                    // survey's precision in a projected system. On 60,000 lake
-                    // polygons: 81 MB -> 65 MB raw, 24 MB -> 15.5 MB gzipped. The other
-                    // formats keep the default, as their consumers may round-trip.
-                    $fieldsArr[] = "ST_asGeoJson(ST_Transform($ST_Force2D(\"$key\"),$this->srs),6) as \"$key\"";
+                    // by default. 7 is about 1 cm in degrees: Vidi also edits the
+                    // features it has streamed, and saving one back writes every
+                    // vertex as it was received, so the rounding must stay below what
+                    // a survey can tell apart (6 decimals, ~10 cm, does not). The
+                    // other formats keep the default.
+                    $fieldsArr[] = "ST_asGeoJson(ST_Transform($ST_Force2D(\"$key\"),$this->srs),7) as \"$key\"";
                 } elseif (in_array($format, ["geojson", "json"]) || (($format == "csv" || $format == "excel") && $geoformat == "geojson")) {
                     $fieldsArr[] = "ST_asGeoJson(ST_Transform($ST_Force2D(\"$key\"),$this->srs)) as \"$key\"";
                 } elseif ($format == "csv" || $format == "excel") {

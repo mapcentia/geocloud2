@@ -94,11 +94,11 @@ class SqlCursorBatchApiCest
         $I->assertStringContainsString('"n":' . self::ROW_COUNT . ',', $body);
     }
 
-    /** ndjson rounds coordinates to 6 decimals; geojson keeps what PostGIS writes by default. */
-    public function shouldWriteNdjsonCoordinatesWithSixDecimals(ApiTester $I)
+    /** ndjson rounds coordinates to 7 decimals; geojson keeps what PostGIS writes by default. */
+    public function shouldWriteNdjsonCoordinatesWithSevenDecimals(ApiTester $I)
     {
         $q = "SELECT ST_SetSRID(ST_Point(10.123456789, 56.987654321), 4326) AS the_geom";
-        $I->assertStringContainsString('[10.123457,56.987654]', $this->postQuery($I, 'ndjson', $q, 4326));
+        $I->assertStringContainsString('[10.1234568,56.9876543]', $this->postQuery($I, 'ndjson', $q, 4326));
         $I->assertStringContainsString('[10.123456789,56.987654321]', $this->postQuery($I, 'geojson', $q, 4326));
     }
 

@@ -19,7 +19,7 @@ and this project adheres to [CalVer](https://calver.org/).
 - Column settings on `GET`/`PATCH /api/v4/meta` (`fields`): `desc`, `mouseover`, `searchable`, `filter`, `not_exportable`, `autocomplete`, `conflict`, `link`, `ignore`, `image`, `content`, `link_prefix`, `link_suffix` and `template`, as in the structure editor of the old GUI. Names are snake_case in the API (`skip_conflict`, `wms_source`, `link_prefix`); they are stored under their legacy names, as `fields` is stored as `fieldconf`. A column with `ignore` stays listed on the token route, so it can be switched back.
 
 ### Changed
-- `ndjson` from the SQL API (`/api/v2/sql`, `/api/v4/sql`) writes coordinates with 6 decimals instead of 9. That is about 10 cm in degrees, and makes a streamed layer roughly a fifth smaller (a third when gzipped). The other formats are unchanged.
+- `ndjson` from the SQL API (`/api/v2/sql`, `/api/v4/sql`) writes coordinates with 7 decimals instead of 9. That is about 1 cm in degrees, and makes a streamed layer about 14 % smaller. The other formats are unchanged.
 - The symbol definitions in a generated mapfile are written from the same list the new endpoint serves. The symbols are the same; the text differs in spacing and keyword case, so a regenerated mapfile shows a diff there.
 
 ### Fixed
