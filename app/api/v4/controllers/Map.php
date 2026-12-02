@@ -25,6 +25,7 @@ use Override;
 use Psr\Cache\InvalidArgumentException;
 use OpenApi\Attributes as OA;
 use Symfony\Component\Validator\Constraints as Assert;
+use Throwable;
 
 
 #[OA\Schema(
@@ -79,6 +80,8 @@ class Map extends AbstractApi
     /**
      * @return Response
      * @throws InvalidArgumentException
+     * @throws GC2Exception
+     * @throws Throwable
      */
     #[OA\Get(path: '/api/v4/map/schema/{schema}', operationId: 'getMap', description: "Get the map view configuration (center, zoom, extent) for a schema.", tags: ['Map'])]
     #[OA\Parameter(name: 'schema', description: 'Schema name', in: 'path', required: true, schema: new OA\Schema(type: 'string'), example: 'my_schema')]
@@ -89,22 +92,33 @@ class Map extends AbstractApi
     #[Override]
     public function get_index(): Response
     {
-        $setting = new SettingModel(connection: $this->connection);
-        $config = $setting->getMapConfig($this->schema[0]);
+        $config = self::getConfig($this->connection, $this->schema[0]);
+        return $this->getResponse([$config], single: true);
+    }
+
+    /**
+     * @throws InvalidArgumentException
+     * @throws Throwable
+     */
+    public static function getConfig(Connection $conn, string $schema): array
+    {
+        $setting = new SettingModel(connection: $conn);
+        $config = $setting->getMapConfig($schema);
         // Stored in EPSG:3857 → return in EPSG:4326.
         if (is_array($config['center']) && count($config['center']) === 2) {
-            $config['center'] = $this->transformPoint($config['center'], self::STORAGE_SRS, self::API_SRS);
+            $config['center'] = self::transformPoint($conn,$config['center'], self::STORAGE_SRS, self::API_SRS);
         }
         if (is_array($config['extent']) && count($config['extent']) === 4) {
-            $config['extent'] = $this->transformExtent($config['extent'], self::STORAGE_SRS, self::API_SRS);
+            $config['extent'] = self::transformExtent($conn, $config['extent'], self::STORAGE_SRS, self::API_SRS);
         }
-        $config['_links'] = ['self' => '/api/v4/map/schema/' . $this->schema[0]];
-        return $this->getResponse([$config], single: true);
+        $config['_links'] = ['self' => '/api/v4/map/schema/' . $schema];
+        return $config;
     }
 
     /**
      * @return Response
      * @throws InvalidArgumentException
+     * @throws Throwable
      */
     #[OA\Patch(path: '/api/v4/map/schema/{schema}', operationId: 'patchMap', description: "Set the map view configuration (center, zoom, extent) for a schema. Only the provided properties are updated.", tags: ['Map'])]
     #[OA\Parameter(name: 'schema', description: 'Schema name', in: 'path', required: true, schema: new OA\Schema(type: 'string'), example: 'my_schema')]
@@ -121,10 +135,10 @@ class Map extends AbstractApi
         $data = json_decode(Input::getBody(), true) ?? [];
         // Received in EPSG:4326 → store in EPSG:3857.
         if (array_key_exists('center', $data) && is_array($data['center'])) {
-            $data['center'] = $this->transformPoint($data['center'], self::API_SRS, self::STORAGE_SRS);
+            $data['center'] = self::transformPoint($this->connection, $data['center'], self::API_SRS, self::STORAGE_SRS);
         }
         if (array_key_exists('extent', $data) && is_array($data['extent'])) {
-            $data['extent'] = $this->transformExtent($data['extent'], self::API_SRS, self::STORAGE_SRS);
+            $data['extent'] = self::transformExtent($this->connection, $data['extent'], self::API_SRS, self::STORAGE_SRS);
         }
         $setting = new SettingModel(connection: $this->connection);
         $setting->updateMapConfig($this->schema[0], $data);
@@ -136,10 +150,11 @@ class Map extends AbstractApi
      *
      * @param array<float|int> $point
      * @return array<float>
+     * @throws Throwable
      */
-    private function transformPoint(array $point, int $from, int $to): array
+    public static function transformPoint(Connection $conn, array $point, int $from, int $to): array
     {
-        $model = new Model(connection: $this->connection);
+        $model = new Model(connection: $conn);
         $sql = "SELECT ST_X(p) AS x, ST_Y(p) AS y FROM (SELECT ST_Transform(ST_SetSRID(ST_MakePoint(:x, :y), " . (int)$from . "), " . (int)$to . ") AS p) AS t";
         $res = $model->prepare($sql);
         $model->execute($res, [':x' => (float)$point[0], ':y' => (float)$point[1]]);
@@ -152,10 +167,11 @@ class Map extends AbstractApi
      *
      * @param array<float|int> $extent
      * @return array<float>
+     * @throws Throwable
      */
-    private function transformExtent(array $extent, int $from, int $to): array
+    public static function transformExtent(Connection $conn, array $extent, int $from, int $to): array
     {
-        $model = new Model(connection: $this->connection);
+        $model = new Model(connection: $conn);
         $sql = "SELECT ST_XMin(g) AS minx, ST_YMin(g) AS miny, ST_XMax(g) AS maxx, ST_YMax(g) AS maxy "
             . "FROM (SELECT ST_Transform(ST_MakeEnvelope(:minx, :miny, :maxx, :maxy, " . (int)$from . "), " . (int)$to . ") AS g) AS t";
         $res = $model->prepare($sql);
