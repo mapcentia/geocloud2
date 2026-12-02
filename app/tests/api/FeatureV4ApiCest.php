@@ -182,7 +182,7 @@ class FeatureV4ApiCest
     {
         $I->deleteHeader('Authorization');
         $I->sendGET($this->endpoint() . '/1');
-        $I->seeResponseCodeIs(HttpCode::BAD_REQUEST);
+        $I->seeResponseCodeIs(HttpCode::UNAUTHORIZED);
         $I->assertStringContainsString('No token in header', $I->grabResponse());
     }
 

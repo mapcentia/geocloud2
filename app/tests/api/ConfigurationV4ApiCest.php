@@ -275,8 +275,8 @@ class ConfigurationV4ApiCest
         $I->haveHttpHeader('Accept', 'application/json');
         $I->sendGET(self::BASE);
         // A missing token is rejected by the v4 front controller before any
-        // controller runs; it answers 400 for every token route.
-        $I->seeResponseCodeIs(HttpCode::BAD_REQUEST);
+        // controller runs; it answers 401 for every token route.
+        $I->seeResponseCodeIs(HttpCode::UNAUTHORIZED);
         $I->assertStringNotContainsString($this->published, $I->grabResponse());
     }
 

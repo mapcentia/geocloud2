@@ -141,8 +141,8 @@ class MetaConfigV4ApiCest
         $I->deleteHeader('Authorization');
         $I->haveHttpHeader('Accept', 'application/json');
         $I->sendGET('/api/v4/meta-config');
-        // v4 answers a missing token with 400 "No token in header"
-        $I->seeResponseCodeIs(HttpCode::BAD_REQUEST);
+        // v4 answers a missing token with 401 MISSING_TOKEN
+        $I->seeResponseCodeIs(HttpCode::UNAUTHORIZED);
         $I->seeResponseContainsJson(['success' => false]);
     }
 
