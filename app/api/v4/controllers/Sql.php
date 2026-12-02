@@ -88,6 +88,14 @@ use Throwable;
             example: "csv",
         ),
         new OA\Property(
+            property: "geo_format",
+            title: "Geometry format",
+            description: "How geometry is written in the csv and excel formats: `wkt` or `geojson`. Left out, those formats come without the geometry columns. The other formats always carry geometry as GeoJSON.",
+            type: "string",
+            enum: ["wkt", "geojson"],
+            example: "wkt",
+        ),
+        new OA\Property(
             property: "srs",
             title: "Spatial reference system",
             description: "EPSG code for the spatial reference system used for PostGIS geometry output.",
@@ -274,6 +282,11 @@ class Sql extends AbstractApi
         $statement = new Statement(connection: $this->connection, convertReturning: true);
         $query['convert_types'] = $value['convert_types'] ?? true;
         $query['format'] = $query['output_format'] ?? 'json';
+        // The statement reads the v2 name. Without this, geo_format was validated and then
+        // dropped, and csv/excel came without their geometry column.
+        if (isset($query['geo_format'])) {
+            $query['geoformat'] = $query['geo_format'];
+        }
         $result = $statement->run(user: $user, api: $this->sqlApi, query: $query, subuser: !$isSuperUser, userGroup: $userGroup);
         if (!empty($result)) {
             unset($result['success']);

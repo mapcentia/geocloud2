@@ -26,6 +26,7 @@ and this project adheres to [CalVer](https://calver.org/).
 - The symbol definitions in a generated mapfile are written from the same list the new endpoint serves. The symbols are the same; the text differs in spacing and keyword case, so a regenerated mapfile shows a diff there.
 
 ### Fixed
+- `geo_format` (`wkt` or `geojson`) on `POST /api/v4/sql` was accepted and ignored, so `csv` and `excel` came without their geometry columns. It is now passed on, and is described in the OpenAPI document.
 - `ndjson` and `ccsv` from `/api/v2/sql` were held back and sent in one piece when the query had finished, so a client could not draw features while they arrived. They are now sent as the rows are read, as `/api/v4/sql` already did.
 - `PATCH /api/v4/meta` with a column setting but without `properties` for that column overwrote the column's stored properties.
 - An edit that a LIMIT rule applies to failed with `column ... specified more than once` when the statement returned more than one column: every insert, update and delete through WFS-T and the Feature API on a table with workflow, and SQL API statements with a `RETURNING` list.

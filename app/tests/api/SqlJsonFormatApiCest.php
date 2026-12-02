@@ -54,6 +54,25 @@ class SqlJsonFormatApiCest
         $this->cookie = $I->capturePHPSESSID();
     }
 
+    // csv has no geometry column unless geo_format says how to write it. v4 accepted
+    // geo_format and dropped it on the way to the model, so the geometry never came.
+    public function shouldWriteTheGeometryInCsvWhenGeoFormatIsGiven(ApiTester $I)
+    {
+        $q = "SELECT 1 AS n, ST_SetSRID(ST_Point(10, 56), 4326) AS the_geom";
+        $csv = function (?string $geoFormat) use ($I, $q): string {
+            $I->deleteHeader('Cookie');
+            $I->haveHttpHeader('Content-Type', 'application/json');
+            $I->haveHttpHeader('Authorization', 'Bearer ' . $this->token);
+            $I->sendPOST('/api/v4/sql', json_encode(['q' => $q, 'srs' => 4326, 'output_format' => 'csv']
+                + ($geoFormat ? ['geo_format' => $geoFormat] : [])));
+            $I->seeResponseCodeIs(HttpCode::OK);
+            return $I->grabResponse();
+        };
+        $I->assertStringContainsString('POINT(10 56)', $csv('wkt'));
+        $I->assertStringContainsString('"type"', $csv('geojson'));
+        $I->assertStringNotContainsString('the_geom', $csv(null), 'without geo_format csv leaves the geometry out, as before');
+    }
+
     // v4 decodes JSONB into a nested object/array (convert_types defaults to true).
     public function shouldReturnNestedObjectInV4(ApiTester $I)
     {
