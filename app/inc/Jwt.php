@@ -47,11 +47,11 @@ abstract class Jwt
         if ($jwtToken) {
             $data = self::parse($jwtToken);
             if ($data['data']['response_type'] != ResponseType::TOKEN->value) {
-                throw new GC2Exception("Not an access token", 400);
+                throw new GC2Exception("Not an access token", 401, null, 'INVALID_TOKEN');
             }
             return $data;
         } else {
-            throw new GC2Exception("No token in header", 400);
+            throw new GC2Exception("No token in header", 401, null,"MISSING_TOKEN");
         }
     }
 
@@ -113,7 +113,7 @@ abstract class Jwt
     private static function exception(string $message = 'Could not extract payload from token'): void
     {
         header("WWW-Authenticate: Bearer error=\"invalid_token\" error_description=\"$message\"");
-        throw new GC2Exception($message, 400, null, "INVALID_TOKEN");
+        throw new GC2Exception($message, 401, null, "INVALID_TOKEN");
     }
 
     /**
@@ -179,13 +179,13 @@ abstract class Jwt
                 ($method == 'S256' && Util::base64urlEncode(pack('H*', hash('sha256', $verifier))) != $challenge) ||
                 ($method == 'plain' && Util::base64urlEncode($verifier) != $challenge)
             ) {
-                throw new GC2Exception("Invalid code", 400);
+                throw new GC2Exception("Invalid code", 401, null, 'INVALID_GRANT');
             }
             $token = $CachedString->get()[0];
             Cache::deleteItem($code);
             return $token;
         } else {
-            throw new GC2Exception("No token matches the code", 400, null, 'INVALID_REQUEST');
+            throw new GC2Exception("No token matches the code", 401, null, 'INVALID_REQUEST');
         }
     }
 
