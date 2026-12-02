@@ -22,6 +22,8 @@ class Statement
     private string|null $q;
     private ?string $subUser;
     private ?array $userGroup;
+    /** No credentials at all: only what is open to all may be read, and nothing written. */
+    private bool $anonymous = false;
     private Sql $sql;
     private array $cacheInfo;
     private array $params;
@@ -40,14 +42,17 @@ class Statement
      * @param mixed $query The input parameters, typically in JSON format.
      * @param bool $subuser Optional. Indicates whether the user is a subuser. Defaults to false.
      * @param array|null $userGroup
+     * @param bool $anonymous The caller has no credentials: $user, $subuser and $userGroup are then ignored.
      * @return array|null The processed response, including additional metadata such as cache information and memory usage.
      * @throws GC2Exception
      * @throws Throwable
      */
-    public function run(string $user, Sql $api, array $query, bool $subuser, ?array $userGroup): ?array
+    public function run(string $user, Sql $api, array $query, bool $subuser, ?array $userGroup, bool $anonymous = false): ?array
     {
         $this->sql = $api;
-        if ($subuser) {
+        $this->anonymous = $anonymous;
+        // An anonymous caller is nobody: neither a sub-user nor, by having no sub-user, the owner
+        if ($subuser && !$anonymous) {
             $this->subUser = $user;
             $this->userGroup = $userGroup;
         } else {
@@ -120,14 +125,15 @@ class Statement
             }
         }
         foreach ($usedRelationsWithType as $rel => $type) {
-            $authResponse = new Authorization(connection: $this->connection)->check(relName: $rel, transaction: $type == "t", isAuth: true, subUser: $this->subUser, userGroup: $this->userGroup, rels: $usedRelationsWithType);
+            $authResponse = new Authorization(connection: $this->connection)->check(relName: $rel, transaction: $type == "t", isAuth: !$this->anonymous, subUser: $this->subUser, userGroup: $this->userGroup, rels: $usedRelationsWithType);
             if (!$authResponse["success"]) {
                 return $authResponse;
             }
         }
 
         // Get rules and set them
-        $walkerRule = new TableWalkerRule($this->subUser ?? $this->connection->database, "sql", strtolower($operation), '');
+        // Rules are matched on the user name; "*" is the anonymous caller, as in the v2 SQL API
+        $walkerRule = new TableWalkerRule($this->anonymous ? '*' : ($this->subUser ?? $this->connection->database), "sql", strtolower($operation), '');
         $rules = $rule->get();
         $walkerRule->setRules($rules);
         $select->dispatch($walkerRule);
@@ -139,7 +145,7 @@ class Statement
             } else {
                 $split = explode(".", $usedRelations["updateAndDelete"][0]);
             }
-            $userFilter = new UserFilter($this->subUser ?: $this->connection->database, "sql", strtolower($operation), "*", $split[0], $split[1]);
+            $userFilter = new UserFilter($this->anonymous ? '*' : ($this->subUser ?: $this->connection->database), "sql", strtolower($operation), "*", $split[0], $split[1]);
             $geofence = new Geofence($userFilter, $this->connection);
             $auth = $geofence->authorize($rules);
             $finaleStatement = $factory->createFromAST($select, true)->getSql();

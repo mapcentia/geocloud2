@@ -179,12 +179,25 @@ use Throwable;
 class Sql extends AbstractApi
 {
     private \app\models\Sql $sqlApi;
+    /** Set by the token-less route, whose caller has no identity. */
+    private bool $anonymous = false;
 
     public function __construct(public readonly Route2 $route, Connection $connection)
     {
         parent::__construct(connection: $connection);
         $this->resource = 'sql';
         $this->sqlApi = new \app\models\Sql(connection: $this->connection);
+    }
+
+    /**
+     * Run the statements of this request without any identity: what is open to all may be
+     * read, nothing may be written. Without this the route's JWT decides, and a JWT without
+     * a sub-user is the database owner.
+     */
+    public function asAnonymous(): static
+    {
+        $this->anonymous = true;
+        return $this;
     }
 
     public function get_index(): Response
@@ -287,7 +300,7 @@ class Sql extends AbstractApi
         if (isset($query['geo_format'])) {
             $query['geoformat'] = $query['geo_format'];
         }
-        $result = $statement->run(user: $user, api: $this->sqlApi, query: $query, subuser: !$isSuperUser, userGroup: $userGroup);
+        $result = $statement->run(user: $user, api: $this->sqlApi, query: $query, subuser: !$isSuperUser, userGroup: $userGroup, anonymous: $this->anonymous);
         if (!empty($result)) {
             unset($result['success']);
             unset($result['forGrid']);

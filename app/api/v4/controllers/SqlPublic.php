@@ -17,11 +17,13 @@ use app\api\v4\Responses\Response;
 use app\api\v4\Scope;
 use app\exceptions\GC2Exception;
 use app\inc\Connection;
+use app\inc\DatabaseNotFound;
 use app\inc\Input;
 use app\inc\Route2;
 use OpenApi\Annotations\OpenApi;
 use OpenApi\Attributes as OA;
 use Override;
+use PDOException;
 
 
 /**
@@ -43,10 +45,12 @@ class SqlPublic extends AbstractApi
     /**
      * @throws GC2Exception
      */
-    #[OA\Post(path: '/api/v4/sql/database/{database}', operationId: 'postSqlNoToken', description: "Run SQL statements without a token.", tags: ['Sql'])]
+    #[OA\Post(path: '/api/v4/sql/database/{database}', operationId: 'postSqlNoToken', description: "Run SQL statements without a token. The statements run anonymously: relations open to all (authentication `Write`) can be read, and nothing can be written.", tags: ['Sql'])]
     #[OA\Parameter(name: 'database', description: 'Database name to use.', in: 'path', required: false, schema: new OA\Schema(type: 'string'), example: 'mydb')]
     #[OA\RequestBody(description: 'SQL statement(s) to run.', required: true, content: new OA\JsonContent(ref: "#/components/schemas/SqlRequest"))]
     #[OA\Response(response: 200, description: 'Ok', content: new OA\MediaType('application/json'))]
+    #[OA\Response(response: 403, description: 'The statement reads a relation that needs credentials, or writes.')]
+    #[OA\Response(response: 404, description: 'The database does not exist (DATABASE_NOT_FOUND)')]
     #[OA\Response(response: 500, description: 'Internal error. Most likely an SQL error.')]
     #[AcceptableContentTypes(['application/json'])]
     #[AcceptableAccepts(['application/json', '*/*'])]
@@ -54,12 +58,21 @@ class SqlPublic extends AbstractApi
     {
         $db = $this->route->getParam('database');
         $this->connection->database = $db;
-        $defaultUser = new \app\models\User(parentDb: $db)->getDefaultUser();
+        // The caller is anonymous: it reads what is open to all and writes nothing, as on the
+        // other token-less routes. The JWT below only fills the fields the SQL controller
+        // reads; asAnonymous() is what decides the access, and without it a JWT without a
+        // sub-user would be the database owner.
         $this->route->jwt['data']['superUser'] = false;
-        $this->route->jwt['data']['uid'] = $defaultUser['screenname'];
-        $this->route->jwt['data']['userGroup'] = $defaultUser['usergroup'];
+        $this->route->jwt['data']['uid'] = $db;
+        $this->route->jwt['data']['userGroup'] = null;
         $this->route->jwt['data']['database'] = $db;
-        return new Sql($this->route, $this->connection)->post_index();
+        $sql = new Sql($this->route, $this->connection)->asAnonymous();
+        try {
+            return $sql->post_index();
+        } catch (PDOException $e) {
+            // The database comes from the URL: an unknown one is a missing resource (404)
+            throw DatabaseNotFound::translate($e, (string)$db);
+        }
     }
 
     /**
