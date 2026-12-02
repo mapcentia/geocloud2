@@ -10,8 +10,8 @@ use Codeception\Util\HttpCode;
 /**
  * Relation settings (note, enable_ows, authentication, wms_source, ...) and column settings
  * (mouseover, not_exportable, ...) on GET/PATCH /api/v4/meta (app/api/v4/controllers/Meta.php):
- * what can be set, who may set and read it, and that none of the relation settings reach the
- * token-less route.
+ * what can be set, who may set and read it, and that only what a map client presents a layer
+ * by reaches the token-less route.
  */
 class MetaSettingsV4ApiCest
 {
@@ -195,16 +195,40 @@ class MetaSettingsV4ApiCest
         $I->assertSame(['a' => 1], $name['properties'], 'the properties are not wiped by a patch that does not carry them');
     }
 
-    public function theTokenLessRouteCarriesNoRelationSettings(ApiTester $I)
+    public function theTokenLessRouteCarriesOnlyWhatAMapClientPresentsALayerBy(ApiTester $I)
     {
         $rel = $this->publicMeta($I);
         $I->assertNotNull($rel);
-        foreach (['authentication', 'note', 'enable_ows', 'editable', 'meta_url', 'wms_source', 'wms_client_epsgs', 'bitmap_source', 'filter', 'trigger_table'] as $setting) {
+        // How the layer is run, and where it is drawn from, needs a token
+        foreach (['authentication', 'note', 'enable_ows', 'editable', 'tile_cache', 'enable_sql_filter', 'feature_id',
+                     'elasticsearch', 'wms_source', 'wms_client_epsgs', 'bitmap_source', 'filter', 'trigger_table'] as $setting) {
             $I->assertArrayNotHasKey($setting, $rel, $setting);
         }
+        // What a client lists and presents the layer by is there, also when it is not set
+        foreach (['base_layer', 'not_queryable', 'skip_conflict', 'meta_url', 'legend_url', '_authentication',
+                     '_children', '_versioning', '_qgis'] as $setting) {
+            $I->assertArrayHasKey($setting, $rel, $setting);
+        }
+        $I->assertIsBool($rel['base_layer']);
+        // The test layer is drawn from an external WMS, not by QGIS Server
+        $I->assertFalse($rel['_qgis']);
         // Column settings are what a client presents the data by; the ignored column is gone
         $I->assertTrue($rel['fields']['name']['not_exportable']);
         $I->assertArrayNotHasKey('kind', $rel['fields']);
+    }
+
+    /** A client learns that QGIS Server draws the layer, not the host and path it is drawn from. */
+    public function theTokenLessRouteSaysQgisWithoutTheSource(ApiTester $I)
+    {
+        $before = $this->meta($I)['wms_source'];
+        $this->patch($I, ['wms_source' => 'http://gc2core:80/cgi-bin/qgis_mapserv.fcgi?map=/srv/secret/project.qgs&LAYER=a']);
+        $I->seeResponseCodeIs(HttpCode::SEE_OTHER);
+        $rel = $this->publicMeta($I);
+        $I->assertTrue($rel['_qgis']);
+        $I->assertStringNotContainsString('secret', json_encode($rel));
+        $I->assertTrue($this->meta($I)['_qgis'], 'the same fact on the token route');
+        $this->patch($I, ['wms_source' => $before]);
+        $I->seeResponseCodeIs(HttpCode::SEE_OTHER);
     }
 
     public function aSubUserReadsSettingsButNotWhereTheDataComesFrom(ApiTester $I)

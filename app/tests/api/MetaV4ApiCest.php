@@ -117,6 +117,7 @@ class MetaV4ApiCest
         $I->seeResponseCodeIs(HttpCode::OK);
         $data = json_decode($I->grabResponse(), true);
         $I->assertArrayHasKey($rel, $data['relations']);
-        $I->assertArrayNotHasKey('elasticsearch', $data['relations'][$rel]);
+        // Every name is always in the answer; a cleared mapping is null
+        $I->assertNull($data['relations'][$rel]['elasticsearch']);
     }
 }

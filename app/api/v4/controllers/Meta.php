@@ -56,15 +56,16 @@ use Throwable;
                     new OA\Property(property: 'authentication', description: "Who may access the relation's data through the public services (OWS, WFS, OGC API, SQL, tiles). `Write`: anyone reads, writing needs credentials. `Read/write`: reading and writing need credentials. `None`: anyone reads and writes. Returned with a token; set by the database owner. The read-only `_authentication` carries the same value on all routes.", type: 'string', enum: ['Write', 'Read/write', 'None'], example: 'Write'),
                     new OA\Property(property: 'enable_ows', description: 'Whether the relation is served as a layer through OWS (WMS/WFS). Returned with a token; set by the database owner.', type: 'boolean', example: true),
                     new OA\Property(property: 'editable', description: 'Whether features may be edited through WFS-T and the Feature API. Returned with a token; set by the database owner.', type: 'boolean', example: true),
-                    new OA\Property(property: 'base_layer', description: 'Marks the layer as a base layer for clients. Returned with a token; set by the database owner.', type: 'boolean', example: false),
+                    new OA\Property(property: 'base_layer', description: 'Marks the layer as a base layer for clients. Returned on all routes; set by the database owner.', type: 'boolean', example: false),
                     new OA\Property(property: 'tile_cache', description: 'Legacy flag: clients fetch the layer through the tile cache. Returned with a token; set by the database owner.', type: 'boolean', example: false),
-                    new OA\Property(property: 'not_queryable', description: 'Excludes the layer from feature info (click) queries in clients. Returned with a token; set by the database owner.', type: 'boolean', example: false),
-                    new OA\Property(property: 'skip_conflict', description: 'Leaves the layer out of conflict searches. Returned with a token; set by the database owner.', type: 'boolean', example: false),
+                    new OA\Property(property: 'not_queryable', description: 'Excludes the layer from feature info (click) queries in clients. Returned on all routes; set by the database owner.', type: 'boolean', example: false),
+                    new OA\Property(property: 'skip_conflict', description: 'Leaves the layer out of conflict searches. Returned on all routes; set by the database owner.', type: 'boolean', example: false),
                     new OA\Property(property: 'enable_sql_filter', description: 'Lets clients filter the layer with SQL. Returned with a token; set by the database owner.', type: 'boolean', example: false),
                     new OA\Property(property: 'note', description: 'Internal note about the relation. Returned with a token; set by the database owner. null or an empty string clears it, as for the other text settings.', type: ['string', 'null'], example: 'Updated nightly from the municipality'),
-                    new OA\Property(property: 'meta_url', description: 'Link to external metadata about the relation. Returned with a token; set by the database owner.', type: ['string', 'null'], example: 'https://example.com/metadata/roads'),
-                    new OA\Property(property: 'legend_url', description: "URL of a picture to use as the layer's legend instead of one drawn from its classes. Returned with a token; set by the database owner.", type: ['string', 'null'], example: 'https://example.com/legends/roads.png'),
+                    new OA\Property(property: 'meta_url', description: 'Link to external metadata about the relation. Returned on all routes; set by the database owner.', type: ['string', 'null'], example: 'https://example.com/metadata/roads'),
+                    new OA\Property(property: 'legend_url', description: "URL of a picture to use as the layer's legend instead of one drawn from its classes. Returned on all routes; set by the database owner.", type: ['string', 'null'], example: 'https://example.com/legends/roads.png'),
                     new OA\Property(property: 'feature_id', description: 'Column to use as the feature id in WFS instead of the primary key. Returned with a token; set by the database owner.', type: ['string', 'null'], example: 'gid'),
+                    new OA\Property(property: '_qgis', description: 'Read only: whether QGIS Server draws the layer (from a QML or a QGIS project) instead of MapServer. On all routes, so a client can tell without `wms_source`.', type: 'boolean', example: false),
                     new OA\Property(property: 'wms_source', description: "URL of an external WMS (or a QGIS Server project) that draws the layer instead of MapServer with the layer's classes. Returned to and set by the database owner only. A layer's own QML is switched with `use_qml` on the layer resource, which manages this value.", type: ['string', 'null'], example: 'https://wms.example.com/ows?layers=roads&format=image/png'),
                     new OA\Property(property: 'wms_client_epsgs', description: 'Space separated EPSG codes the external WMS in `wms_source` is offered in. Owner only.', type: ['string', 'null'], example: 'EPSG:4326 EPSG:25832'),
                     new OA\Property(property: 'bitmap_source', description: 'Path or connection of a raster source for the layer. Owner only.', type: ['string', 'null']),
@@ -155,7 +156,7 @@ class Meta extends AbstractApi
         'desc' => 'desc', '_uuid' => 'uuid', '_schema' => 'f_table_schema', '_rel' => 'f_table_name',
         '_geometry_column' => 'f_geometry_column', '_pkey' => 'pkey', '_rel_type' => 'rel_type',
         '_coord_dimension' => 'coord_dimension', '_geom_type' => 'type', '_srid' => 'srid',
-        '_authentication' => 'authentication',
+        '_authentication' => 'authentication', '_children' => 'children', '_versioning' => 'versioning',
     ];
     /** Per-column metadata: written to "fieldconf", read from the parsed "fields" of a row. */
     public const string FIELDS = 'fields';
@@ -179,6 +180,13 @@ class Meta extends AbstractApi
     ];
     /** Where a layer's data comes from: read by the database owner only. */
     public const array OWNER_ONLY_SETTINGS = ['wms_source', 'wms_client_epsgs', 'bitmap_source', 'trigger_table'];
+    /**
+     * What the token-less route gives of a relation beyond the read-only facts: what a map
+     * client needs to list and present a layer. The rest says how the layer is run (OWS
+     * exposure, editing, tile cache, internal notes, search mapping) and needs a token.
+     */
+    public const array PUBLIC_COLUMNS = ['title', 'abstract', 'group', 'sort_id', 'tags', 'properties'];
+    public const array PUBLIC_SETTINGS = ['base_layer', 'not_queryable', 'skip_conflict', 'meta_url', 'legend_url'];
     public const array AUTHENTICATION_LEVELS = ['Write', 'Read/write', 'None'];
 
     public function __construct(public readonly Route2 $route, Connection $connection)
@@ -285,23 +293,33 @@ class Meta extends AbstractApi
     {
         $out = [];
         foreach (self::COLUMNS + self::READ_ONLY as $name => $column) {
-            if (!isset($row[$column])) {
+            if ($settings === 'none' && !in_array($name, self::PUBLIC_COLUMNS, true) && !isset(self::READ_ONLY[$name])) {
                 continue;
             }
+            $value = $row[$column] ?? null;
             // Empty values are left out of the free-form properties
-            $out[$name] = $name === 'properties' ? array_filter((array)$row[$column], fn($value) => !empty($value)) : $row[$column];
+            $out[$name] = $name === 'properties' ? array_filter((array)$value, fn($v) => !empty($v)) : $value;
         }
+        // Whether QGIS Server draws the layer. Derived, so a client can know it without
+        // being handed wms_source, which holds an internal host name and a server path.
+        $out['_qgis'] = str_contains((string)($row['wmssource'] ?? ''), 'qgis_mapserv');
         if ($settings !== 'none') {
             $out['authentication'] = $row['authentication'] ?? null;
-            foreach (self::SETTING_FLAGS as $name => $column) {
-                $out[$name] = filter_var($row[$column] ?? false, FILTER_VALIDATE_BOOLEAN);
+        }
+        foreach (self::SETTING_FLAGS as $name => $column) {
+            if ($settings === 'none' && !in_array($name, self::PUBLIC_SETTINGS, true)) {
+                continue;
             }
-            foreach (self::SETTING_TEXTS as $name => $column) {
-                if ($settings !== 'owner' && in_array($name, self::OWNER_ONLY_SETTINGS, true)) {
-                    continue;
-                }
-                $out[$name] = isset($row[$column]) && $row[$column] !== '' ? (string)$row[$column] : null;
+            $out[$name] = filter_var($row[$column] ?? false, FILTER_VALIDATE_BOOLEAN);
+        }
+        foreach (self::SETTING_TEXTS as $name => $column) {
+            if ($settings === 'none' && !in_array($name, self::PUBLIC_SETTINGS, true)) {
+                continue;
             }
+            if ($settings !== 'owner' && in_array($name, self::OWNER_ONLY_SETTINGS, true)) {
+                continue;
+            }
+            $out[$name] = isset($row[$column]) && $row[$column] !== '' ? (string)$row[$column] : null;
         }
         if (isset($row[self::FIELDS])) {
             $out[self::FIELDS] = self::setPropertiesToPrivate($row[self::FIELDS]);

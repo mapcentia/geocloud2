@@ -53,6 +53,7 @@ class MetaPublic extends AbstractApi
      * @throws GC2Exception
      * @throws PhpfastcacheInvalidArgumentException
      * @throws PhpfastcacheLogicException
+     * @throws Throwable
      */
     #[OA\Get(path: '/api/v4/meta/database/{database}/{query}', operationId: 'getMetaDataPublic', summary: 'Get relation metadata without a token', tags: ['Metadata'])]
     #[OA\Parameter(name: 'database', description: 'Database name to use.', in: 'path', required: false, schema: new OA\Schema(type: 'string'), example: 'mydb')]

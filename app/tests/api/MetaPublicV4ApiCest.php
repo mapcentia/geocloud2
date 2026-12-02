@@ -122,7 +122,7 @@ class MetaPublicV4ApiCest
         $I->assertContains('public-tag', $rel['tags']);
         $I->assertArrayHasKey('name', $rel['fields']);
         // Nothing about who may do what, or where the layer is drawn from
-        foreach (['privileges', 'roles', 'wms_source', 'wmssource', 'qml'] as $internal) {
+        foreach (['privileges', 'roles', 'wms_source', 'wmssource', 'qml', 'enable_ows', 'editable', 'note', 'elasticsearch'] as $internal) {
             $I->assertArrayNotHasKey($internal, $rel);
         }
     }
