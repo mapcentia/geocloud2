@@ -14,6 +14,7 @@ use app\api\v4\AcceptableMethods;
 use app\api\v4\AcceptableContentTypes;
 use app\api\v4\Controller;
 use app\api\v4\ApiInterface;
+use app\api\v4\Responses\GetResponse;
 use app\api\v4\Responses\StreamedResponse;
 use app\exceptions\GC2Exception;
 use Closure;
@@ -155,6 +156,17 @@ class Route2
             $data = $response->getData();
             $status = $response->getStatus();
             header("HTTP/1.0 $status " . Util::httpCodeText($status));
+            if ($response instanceof GetResponse) {
+                foreach ($response->headers as $name => $value) {
+                    header("$name: $value");
+                    // A started session has already announced "no-cache" in three headers;
+                    // a response that sets its own caching has to take back the other two.
+                    if (strcasecmp($name, 'Cache-Control') === 0) {
+                        header_remove('Pragma');
+                        header_remove('Expires');
+                    }
+                }
+            }
 
             if ($status == 302) {
                 return;

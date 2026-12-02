@@ -525,6 +525,12 @@ $handler = static function () use ($routes) {
             // First, go through PUBLIC routes before validating the token
             $publicRoutes = array_filter($routes, fn($r) => $r->getScope() == Scope::PUBLIC);
             foreach (Route2::orderBySpecificity($publicRoutes, $requestUriForOrder) as $c => $r) {
+                // Once a route has answered, the rest must not even be constructed: a
+                // constructor may have effects of its own (the auth controllers start a
+                // session, which overwrote the Cache-Control of the answer already made).
+                if ($Route2->isMatched) {
+                    break;
+                }
                 if ($jwt) $Route2->jwt = $jwt;
                 $Route2->add($r->getRoute(), new $c($Route2, new \app\inc\Connection()));
             }
@@ -537,6 +543,9 @@ $handler = static function () use ($routes) {
                 $conn = new \app\inc\Connection(user: $jwt["data"]["uid"] ?? null, database: $jwt["data"]["database"] ?? null);
                 $nonPublicRoutes = array_filter($routes, fn($r) => $r->getScope() != Scope::PUBLIC);
                 foreach (Route2::orderBySpecificity($nonPublicRoutes, $requestUriForOrder) as $c => $r) {
+                    if ($Route2->isMatched) {
+                        break;
+                    }
                     $Route2->add($r->getRoute(), new $c($Route2, $conn));
                 }
             }

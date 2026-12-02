@@ -10,7 +10,10 @@ namespace app\api\v4\Responses;
 
 final class GetResponse extends Response
 {
-    public function __construct(protected array|string|null $data)
+    /**
+     * @param array<string,string> $headers extra response headers (name => value), emitted by Route2
+     */
+    public function __construct(protected array|string|null $data, public readonly array $headers = [])
     {
         parent::__construct(200, $data);
     }
