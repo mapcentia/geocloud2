@@ -30,7 +30,7 @@ use Throwable;
 
 #[OA\Schema(
     schema: "Map",
-    description: "Per-schema map view configuration (initial center, zoom and extent).",
+    description: "Per-schema map view configuration: initial center, zoom and extent, and the restricted extent and zoom a client keeps the map within.",
     properties: [
         new OA\Property(
             property: "center",
@@ -58,6 +58,23 @@ use Throwable;
             example: [8.0, 54.5, 15.5, 57.5],
             nullable: true,
         ),
+        new OA\Property(
+            property: "extent_restrict",
+            title: "Restricted extent",
+            description: "The area a client should keep the map within, as [minx, miny, maxx, maxy] in EPSG:4326, or null for no restriction. A client typically uses it as the map's max bounds, so the user cannot pan outside it.",
+            type: "array",
+            items: new OA\Items(type: "number"),
+            example: [8.0, 54.5, 15.5, 57.5],
+            nullable: true,
+        ),
+        new OA\Property(
+            property: "zoom_restrict",
+            title: "Restricted zoom",
+            description: "The zoom level that goes with `extent_restrict`: the lowest zoom a client should allow, or null for no restriction.",
+            type: "number",
+            example: 6,
+            nullable: true,
+        ),
     ],
     type: "object"
 )]
@@ -83,7 +100,7 @@ class Map extends AbstractApi
      * @throws GC2Exception
      * @throws Throwable
      */
-    #[OA\Get(path: '/api/v4/map/schema/{schema}', operationId: 'getMap', description: "Get the map view configuration (center, zoom, extent) for a schema.", tags: ['Map'])]
+    #[OA\Get(path: '/api/v4/map/schema/{schema}', operationId: 'getMap', description: "Get the map view configuration (center, zoom, extent and the restricted extent and zoom) for a schema.", tags: ['Map'])]
     #[OA\Parameter(name: 'schema', description: 'Schema name', in: 'path', required: true, schema: new OA\Schema(type: 'string'), example: 'my_schema')]
     #[OA\Response(response: 200, description: 'Ok', content: new OA\JsonContent(ref: "#/components/schemas/Map"))]
     #[OA\Response(response: 403, description: 'Not authorized')]
@@ -108,8 +125,11 @@ class Map extends AbstractApi
         if (is_array($config['center']) && count($config['center']) === 2) {
             $config['center'] = self::transformPoint($conn,$config['center'], self::STORAGE_SRS, self::API_SRS);
         }
-        if (is_array($config['extent']) && count($config['extent']) === 4) {
-            $config['extent'] = self::transformExtent($conn, $config['extent'], self::STORAGE_SRS, self::API_SRS);
+        foreach (['extent', 'extent_restrict'] as $name) {
+            // The old GUI may have stored the box as an object; read it as a list
+            $box = is_object($config[$name]) ? array_values((array)$config[$name]) : $config[$name];
+            $config[$name] = is_array($box) && count($box) === 4
+                ? self::transformExtent($conn, $box, self::STORAGE_SRS, self::API_SRS) : ($name === 'extent' ? $config[$name] : null);
         }
         $config['_links'] = ['self' => '/api/v4/map/schema/' . $schema];
         return $config;
@@ -122,7 +142,7 @@ class Map extends AbstractApi
      */
     #[OA\Patch(path: '/api/v4/map/schema/{schema}', operationId: 'patchMap', description: "Set the map view configuration (center, zoom, extent) for a schema. Only the provided properties are updated.", tags: ['Map'])]
     #[OA\Parameter(name: 'schema', description: 'Schema name', in: 'path', required: true, schema: new OA\Schema(type: 'string'), example: 'my_schema')]
-    #[OA\RequestBody(description: 'Map view configuration. Any subset of center, zoom and extent.', required: true, content: new OA\JsonContent(ref: "#/components/schemas/Map"))]
+    #[OA\RequestBody(description: 'Map view configuration. Any subset of center, zoom, extent, extent_restrict and zoom_restrict.', required: true, content: new OA\JsonContent(ref: "#/components/schemas/Map"))]
     #[OA\Response(response: 303, description: 'Updated')]
     #[OA\Response(response: 400, description: 'Bad request')]
     #[OA\Response(response: 403, description: 'Not authorized')]
@@ -137,8 +157,10 @@ class Map extends AbstractApi
         if (array_key_exists('center', $data) && is_array($data['center'])) {
             $data['center'] = self::transformPoint($this->connection, $data['center'], self::API_SRS, self::STORAGE_SRS);
         }
-        if (array_key_exists('extent', $data) && is_array($data['extent'])) {
-            $data['extent'] = self::transformExtent($this->connection, $data['extent'], self::API_SRS, self::STORAGE_SRS);
+        foreach (['extent', 'extent_restrict'] as $name) {
+            if (array_key_exists($name, $data) && is_array($data[$name])) {
+                $data[$name] = self::transformExtent($this->connection, $data[$name], self::API_SRS, self::STORAGE_SRS);
+            }
         }
         $setting = new SettingModel(connection: $this->connection);
         $setting->updateMapConfig($this->schema[0], $data);
@@ -208,6 +230,13 @@ class Map extends AbstractApi
         return new Assert\Collection([
             'center' => new Assert\Optional($nullableNumberArray(2)),
             'extent' => new Assert\Optional($nullableNumberArray(4)),
+            'extent_restrict' => new Assert\Optional($nullableNumberArray(4)),
+            'zoom_restrict' => new Assert\Optional([
+                new Assert\AtLeastOneOf([
+                    new Assert\IsNull(),
+                    new Assert\Type('numeric'),
+                ]),
+            ]),
             'zoom' => new Assert\Optional([
                 new Assert\AtLeastOneOf([
                     new Assert\IsNull(),

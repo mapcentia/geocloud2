@@ -80,6 +80,8 @@ class MapApiCest
         $I->assertNull($map['center']);
         $I->assertNull($map['zoom']);
         $I->assertNull($map['extent']);
+        $I->assertNull($map['extent_restrict']);
+        $I->assertNull($map['zoom_restrict']);
     }
 
     // PATCH all three properties (in 4326), then GET returns them (in 4326).
@@ -143,6 +145,44 @@ class MapApiCest
         $map = $this->getMap($I);
         $I->assertNull($map['center']);
         $I->assertEquals(7, $map['zoom']);
+    }
+
+    // The restricted extent and zoom lock the map in a client: stored where the old GUI stores
+    // them (extentrestricts in 3857, zoomrestricts), given and taken in 4326 like extent.
+    public function shouldSetReadAndClearTheRestrictions(ApiTester $I)
+    {
+        $this->auth($I);
+        $I->sendPATCH('/api/v4/map/schema/' . $this->schemaName, json_encode([
+            'extent_restrict' => $this->extent, 'zoom_restrict' => 6,
+        ]));
+        $I->seeResponseCodeIs(HttpCode::OK);
+
+        $map = $this->getMap($I);
+        $I->assertEqualsWithDelta($this->extent, $map['extent_restrict'], 1e-4);
+        $I->assertEquals(6, $map['zoom_restrict']);
+        $I->assertEquals(7, $map['zoom'], 'the initial zoom is another setting and is left alone');
+
+        // The same on the token-less route
+        $I->deleteHeader('Authorization');
+        $I->sendGET('/api/v4/map/database/' . $this->userId . '/schema/' . $this->schemaName);
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $public = json_decode($I->grabResponse(), true);
+        $I->assertEqualsWithDelta($this->extent, $public['extent_restrict'], 1e-4);
+        $I->assertEquals(6, $public['zoom_restrict']);
+
+        $this->auth($I);
+        $I->sendPATCH('/api/v4/map/schema/' . $this->schemaName, json_encode(['extent_restrict' => null, 'zoom_restrict' => null]));
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $map = $this->getMap($I);
+        $I->assertNull($map['extent_restrict']);
+        $I->assertNull($map['zoom_restrict']);
+    }
+
+    public function shouldRejectWrongRestrictExtentLength(ApiTester $I)
+    {
+        $this->auth($I);
+        $I->sendPATCH('/api/v4/map/schema/' . $this->schemaName, json_encode(['extent_restrict' => [1, 2, 3]]));
+        $I->seeResponseCodeIs(HttpCode::BAD_REQUEST);
     }
 
     public function shouldRejectWrongExtentLength(ApiTester $I)

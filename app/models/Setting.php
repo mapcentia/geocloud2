@@ -224,7 +224,7 @@ class Setting extends Model
      * Worker-safe: the schema is passed explicitly instead of being read from the process-global
      * connection schema. Missing values are returned as null.
      *
-     * @return array{center: array<float>|null, zoom: int|float|null, extent: array<float>|null}
+     * @return array{center: array<float>|null, zoom: int|float|null, extent: array<float>|null, extent_restrict: array<float>|null, zoom_restrict: int|float|null}
      * @throws InvalidArgumentException
      */
     public function getMapConfig(string $schema): array
@@ -234,6 +234,8 @@ class Setting extends Model
             'center' => $arr->center->$schema ?? null,
             'zoom' => $arr->zoom->$schema ?? null,
             'extent' => $arr->extents->$schema ?? null,
+            'extent_restrict' => $arr->extentrestricts->$schema ?? null,
+            'zoom_restrict' => $arr->zoomrestricts->$schema ?? null,
         ];
     }
 
@@ -243,7 +245,7 @@ class Setting extends Model
      * untouched. Worker-safe: the schema is passed explicitly instead of being read from the
      * process-global connection schema, and the document is written back with a bound parameter.
      *
-     * @param array{extent?: array<float>|null, center?: array<float>|null, zoom?: int|float|null} $data
+     * @param array{extent?: array<float>|null, center?: array<float>|null, zoom?: int|float|null, extent_restrict?: array<float>|null, zoom_restrict?: int|float|null} $data
      * @throws InvalidArgumentException
      */
     public function updateMapConfig(string $schema, array $data): void
@@ -263,6 +265,14 @@ class Setting extends Model
             $obj = (array)($arr->zoom ?? new stdClass());
             $obj[$schema] = $data['zoom'];
             $arr->zoom = (object)$obj;
+        }
+        // The restrictions live under the names the old GUI writes (updateExtentRestrict)
+        foreach (['extent_restrict' => 'extentrestricts', 'zoom_restrict' => 'zoomrestricts'] as $name => $stored) {
+            if (array_key_exists($name, $data)) {
+                $obj = (array)($arr->$stored ?? new stdClass());
+                $obj[$schema] = $data[$name];
+                $arr->$stored = (object)$obj;
+            }
         }
         if (App::$param["encryptSettings"]) {
             $pubKey = file_get_contents(App::$param["path"] . "app/conf/public.key");
