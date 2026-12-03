@@ -31,6 +31,7 @@ and this project adheres to [CalVer](https://calver.org/).
 - The symbol definitions in a generated mapfile are written from the same list the new endpoint serves. The symbols are the same; the text differs in spacing and keyword case, so a regenerated mapfile shows a diff there.
 
 ### Fixed
+- `PUT /api/v4/schemas/{schema}/tables/{table}/search` (build search index) no longer stops after 30 seconds of PHP time on a large relation, which left an index with part of the rows and no sign of it. The build now runs to the end, also when the client stops waiting, and a build that fails leaves no index, so searches answer `404 INDEX_NOT_FOUND` rather than partial results.
 - `geo_format` (`wkt` or `geojson`) on `POST /api/v4/sql` was accepted and ignored, so `csv` and `excel` came without their geometry columns. It is now passed on, and is described in the OpenAPI document.
 - `ndjson` and `ccsv` from `/api/v2/sql` were held back and sent in one piece when the query had finished, so a client could not draw features while they arrived. They are now sent as the rows are read, as `/api/v4/sql` already did.
 - `PATCH /api/v4/meta` with a column setting but without `properties` for that column overwrote the column's stored properties.

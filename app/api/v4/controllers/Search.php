@@ -225,7 +225,7 @@ class Search extends AbstractApi
     /**
      * @throws GC2Exception
      */
-    #[OA\Put(path: '/api/v4/schemas/{schema}/tables/{table}/search', operationId: 'buildSearchIndex', description: "(Re)build the OpenSearch index from the table/view: drops any existing index, creates it with the database's analysis settings (see /api/v4/search/settings) and a mapping derived from the columns, with per-column overrides (type, analyzer, search_analyzer, ...) taken from the relation's 'elasticsearch' metadata (PATCH /api/v4/meta), bulk indexes all rows and refreshes the index so it is searchable immediately. The relation must have a primary key. No request body. Database owner only.", tags: ['Search'])]
+    #[OA\Put(path: '/api/v4/schemas/{schema}/tables/{table}/search', operationId: 'buildSearchIndex', description: "(Re)build the OpenSearch index from the table/view: drops any existing index, creates it with the database's analysis settings (see /api/v4/search/settings) and a mapping derived from the columns, with per-column overrides (type, analyzer, search_analyzer, ...) taken from the relation's 'elasticsearch' metadata (PATCH /api/v4/meta), bulk indexes all rows and refreshes the index so it is searchable immediately. A large relation takes minutes; the build runs to the end even if the client stops waiting. A build that fails leaves no index. The relation must have a primary key. No request body. Database owner only.", tags: ['Search'])]
     #[OA\Parameter(name: 'schema', description: 'Schema name', in: 'path', required: true, schema: new OA\Schema(type: 'string'), example: 'my_schema')]
     #[OA\Parameter(name: 'table', description: 'Table or view name', in: 'path', required: true, schema: new OA\Schema(type: 'string'), example: 'my_table')]
     #[OA\Response(response: 200, description: 'Index built', content: new OA\JsonContent(ref: "#/components/schemas/SearchIndexBuildResult"))]
@@ -235,6 +235,11 @@ class Search extends AbstractApi
     public function put_index(): Response
     {
         $this->assertOwner();
+        // A relation of a few million rows takes minutes and far more than the default
+        // 30 s of PHP time. The build must also finish when the client gives up waiting:
+        // stopped half way it would leave an index that answers with part of the rows.
+        @set_time_limit(0);
+        ignore_user_abort(true);
         $db = $this->route->jwt['data']['database'];
         $index = $this->indexName();
         $fullTable = "$this->schemaName.$this->tableName";
@@ -265,12 +270,22 @@ class Search extends AbstractApi
         $priObj = $this->table[0]->getPrimeryKey($fullTable);
         $priKey = $priObj['attname'] ?? null;
         if (!$priKey) {
+            $client->deleteIndex($index);
             throw new GC2Exception("The relation has no primary key", 400, null, "INDEX_BUILD_ERROR");
         }
-        $api = new \app\models\Sql_to_es("4326");
-        $api->execQuery("set client_encoding='UTF8'", "PDO");
-        $res = $api->runSql("SELECT * FROM \"$this->schemaName\".\"$this->tableName\"", $this->schemaName, $this->tableName, $priKey, $db);
+        // An index that stops half way answers searches with part of the rows and nothing
+        // tells the caller. So a build that does not complete leaves no index at all:
+        // searches then say INDEX_NOT_FOUND until it is built again.
+        try {
+            $api = new \app\models\Sql_to_es("4326");
+            $api->execQuery("set client_encoding='UTF8'", "PDO");
+            $res = $api->runSql("SELECT * FROM \"$this->schemaName\".\"$this->tableName\"", $this->schemaName, $this->tableName, $priKey, $db);
+        } catch (\Throwable $e) {
+            $client->deleteIndex($index);
+            throw new GC2Exception("Bulk indexing failed: " . $e->getMessage(), 400, $e, "INDEX_BUILD_ERROR");
+        }
         if (empty($res['success'])) {
+            $client->deleteIndex($index);
             throw new GC2Exception($res['message'] ?? "Bulk indexing failed", 400, null, "INDEX_BUILD_ERROR");
         }
 

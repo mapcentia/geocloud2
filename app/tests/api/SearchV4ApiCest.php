@@ -146,6 +146,30 @@ class SearchV4ApiCest
         $I->seeResponseContainsJson(['errorCode' => 'INDEX_NOT_FOUND']);
     }
 
+    /**
+     * A build that cannot complete must not leave an index behind: a half built one
+     * would answer searches with part of the rows. Here the relation has no primary key.
+     */
+    public function shouldLeaveNoIndexWhenBuildFails(ApiTester $I)
+    {
+        $I->haveHttpHeader('Authorization', 'Bearer ' . $this->token);
+        $I->haveHttpHeader('Content-Type', 'application/json');
+        $I->sendPOST('/api/v4/schemas/' . $this->schemaName . '/tables', json_encode([
+            'name' => 'nokey',
+            'columns' => [['name' => 'name', 'type' => 'varchar']],
+        ]));
+        $I->seeResponseCodeIs(HttpCode::CREATED);
+
+        $I->sendPUT('/api/v4/schemas/' . $this->schemaName . '/tables/nokey/search');
+        $I->seeResponseCodeIs(HttpCode::BAD_REQUEST);
+        $I->seeResponseContainsJson(['errorCode' => 'INDEX_BUILD_ERROR']);
+
+        $I->sendPOST('/api/v4/schemas/' . $this->schemaName . '/tables/nokey/search',
+            json_encode(['query' => ['match_all' => new stdClass()]]));
+        $I->seeResponseCodeIs(HttpCode::NOT_FOUND);
+        $I->seeResponseContainsJson(['errorCode' => 'INDEX_NOT_FOUND']);
+    }
+
     public function shouldBuildSearchAndDropIndex(ApiTester $I)
     {
         $I->haveHttpHeader('Authorization', 'Bearer ' . $this->token);
