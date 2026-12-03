@@ -105,9 +105,10 @@ class Event extends AbstractApi
     /**
      * @throws GC2Exception
      */
-    #[OA\Patch(path: '/api/v4/schemas/{schema}/tables/{table}/events', operationId: 'postEvents', description: "Install event trigger.", tags: ['Events'])]
+    #[OA\Patch(path: '/api/v4/schemas/{schema}/tables/{table}/events', operationId: 'patchEvents', description: "Install event trigger.", tags: ['Events'])]
     #[OA\Parameter(name: 'schema', description: 'Schema name', in: 'path', required: true, example: 'my_schema')]
     #[OA\Parameter(name: 'table', description: 'Table name', in: 'path', required: true, example: 'my_table')]
+    #[OA\RequestBody(description: 'Set event trigger on or off.', required: true, content: new OA\JsonContent(ref: "#/components/schemas/Event"))]
     #[OA\Response(response: 200, description: 'Ok', content: new OA\JsonContent(
         oneOf: [
             new OA\Schema(ref: "#/components/schemas/Event"),
