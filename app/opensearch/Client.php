@@ -40,13 +40,50 @@ class Client
         return $this->decodeOrThrow($res, "Could not create index '$index'");
     }
 
+    /**
+     * Drops what the name stands for. A name that is an alias (an index built by a
+     * search job, see docs/superpowers/specs/2026-12-03-search-index-jobs-design.md)
+     * cannot be deleted as an index: the indices behind it are dropped, and the alias
+     * goes with them.
+     */
     public function deleteIndex(string $index): void
     {
-        $res = $this->http->delete("$this->host/$index");
-        $code = $res->getStatusCode();
-        if ($code !== 200 && $code !== 404) {
-            $this->decodeOrThrow($res, "Could not delete index '$index'");
+        foreach ($this->aliasTargets($index) ?: [$index] as $name) {
+            $res = $this->http->delete("$this->host/$name");
+            $code = $res->getStatusCode();
+            if ($code !== 200 && $code !== 404) {
+                $this->decodeOrThrow($res, "Could not delete index '$name'");
+            }
         }
+    }
+
+    /**
+     * The concrete indices an alias points at. Empty when the name is not an alias,
+     * whether it is an index of its own or nothing at all.
+     *
+     * @return list<string>
+     */
+    public function aliasTargets(string $name): array
+    {
+        $res = $this->http->get("$this->host/_alias/$name");
+        if ($res->getStatusCode() !== 200) {
+            return [];
+        }
+        $body = json_decode((string)$res->getBody(), true);
+        return is_array($body) ? array_map('strval', array_keys($body)) : [];
+    }
+
+    /**
+     * Applies alias actions in one atomic step: a search sees either the state before
+     * or the state after, never one in between.
+     *
+     * @param list<array<string, array<string, string>>> $actions
+     * @throws OpenSearchException
+     */
+    public function updateAliases(array $actions): void
+    {
+        $res = $this->http->post("$this->host/_aliases", ['body' => json_encode(['actions' => $actions])]);
+        $this->decodeOrThrow($res, "Could not update aliases");
     }
 
     /**

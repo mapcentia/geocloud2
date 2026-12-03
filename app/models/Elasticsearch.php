@@ -95,7 +95,15 @@ class Elasticsearch extends Model
             $ch = curl_init($this->host . "/{$index}/{$id}");
         }
         else {
-            $ch = curl_init($this->host . "/{$index}");
+            // A whole index: the name may be an alias put there by a search job, which
+            // cannot be deleted as an index. The client drops what is behind it.
+            try {
+                new \app\opensearch\Client()->deleteIndex($index);
+                $response['json'] = '{"acknowledged":true}';
+            } catch (\app\opensearch\OpenSearchException $e) {
+                $response['json'] = json_encode($e->getBody() ?? ['error' => $e->getMessage(), 'status' => $e->getStatus()]);
+            }
+            return $response;
         }
         curl_setopt($ch, CURLOPT_CUSTOMREQUEST, "DELETE");
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, TRUE);
