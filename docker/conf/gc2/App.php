@@ -81,6 +81,14 @@ class App
             "formats" => ["parquet"],
         ],
 
+        // Search index jobs (POST /api/v4/search/jobs, app/scripts/search_worker.php).
+        // batchPerDb: jobs built per database per worker tick. keepDays: how long
+        // finished job rows are kept.
+        "searchIndexer" => [
+            "batchPerDb" => 1,
+            "keepDays" => 30,
+        ],
+
         // Tile seeder (docs/superpowers/specs/2026-09-30-tileseeder-v4-design.md).
         // maxConcurrent is per node: the cost is CPU and cache writes on that node.
         "tileseeder" => [

@@ -413,6 +413,9 @@ RUN crontab -l 2>/dev/null | { cat; echo "* * * * * sudo -u www-data php -f /var
 # Parquet snapshots: export queued relations to S3 (see app/scripts/snapshot_worker.php).
 # flock -n guards against overlapping runs when one export takes longer than a minute.
 RUN crontab -l 2>/dev/null | { cat; echo "* * * * * sudo -u www-data flock -n /tmp/snapshot_worker.lock php -f /var/www/geocloud2/app/scripts/snapshot_worker.php > /proc/1/fd/1 2>&1"; } | crontab
+# Search index jobs: build queued search indexes beside the live one (see app/scripts/search_worker.php).
+# flock -n guards against overlapping runs when a build takes longer than a minute.
+RUN crontab -l 2>/dev/null | { cat; echo "* * * * * sudo -u www-data flock -n /tmp/search_worker.lock php -f /var/www/geocloud2/app/scripts/search_worker.php > /proc/1/fd/1 2>&1"; } | crontab
 # Tile seeder: claim pending seed jobs and spawn one seed_run.php per job (see app/scripts/seed_worker.php).
 # flock -n guards against overlapping ticks when the previous tick has not returned yet.
 # -o (--close) closes the lock fd in the tick's child before it execs php, so the
