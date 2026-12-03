@@ -315,3 +315,24 @@ and fail on an alias, so such an index must be dropped by hand first.
   `Elasticsearch::createMapFromTable` now or keep the global.
 - Bulk size and how often `indexed` is written (every bulk, or every N).
 - Exact wording of OpenAPI descriptions.
+
+## Deviations (recorded during implementation, 2026-12-03)
+
+- **Four operationIds, not three.** The list read is `getSearchJobs`; one
+  operationId cannot sit on two paths.
+- **Names in the request body** must match `^[\p{L}\p{N}_\-]+$` and be at most 63
+  characters. A relation named otherwise can only be built with `PUT`.
+- **"No primary key" is now a real check.** `Model::getPrimeryKey()` answers `gid`
+  for anything without a primary key; the builder verifies that the column
+  exists. This also applies to `PUT`, which used to index such a relation with
+  made-up document ids.
+- **An empty relation** used to crash the bulk indexer on its last, empty bulk;
+  fixed in the shared builder, for `PUT` as well.
+- **Cleanup never drops a live index.** A failed or reaped job's build index is
+  kept when the search name already points at it (a worker that died between the
+  switch and the status write).
+- **Worker memory limit** defaults to 512M (`memoryLimit` in `App.php`
+  overrides), not the snapshot worker's 128M.
+- **`Sql_to_es` and `createMapFromTable` keep the process-global database**
+  (`Database::setDb`), as left open in "Left to the plan".
+- **No `docs/pages` change:** the Sphinx pages do not document the Search API.
