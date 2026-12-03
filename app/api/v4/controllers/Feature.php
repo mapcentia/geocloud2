@@ -62,10 +62,10 @@ use XML_Unserializer;
 #[Controller(route: 'api/v4/schemas/{schema}/tables/{table}/features/[feature]', scope: Scope::SUB_USER_ALLOWED)]
 class Feature extends AbstractApi
 {
-    private string $featureSchema;
-    private string $featureTable;
+    protected string $featureSchema;
+    protected string $featureTable;
     private ?string $featureKey;
-    private int $srs;
+    protected int $srs;
 
     public function __construct(public Route2 $route, Connection $connection)
     {
@@ -299,7 +299,7 @@ class Feature extends AbstractApi
             // The engine silently skips non-editable layers
             throw new GC2Exception("No features were inserted. Is the layer editable?", 400, null, "NOTHING_INSERTED");
         }
-        return $this->postResponse("/api/v4/schemas/$this->featureSchema/tables/$this->featureTable/features/", $keys);
+        return $this->postResponse($this->baseUri(), $keys);
     }
 
     /**
@@ -377,7 +377,7 @@ class Feature extends AbstractApi
         if ($result['updated'] === 0) {
             throw new GC2Exception("No features were updated", 404, null, "FEATURE_NOT_FOUND");
         }
-        return $this->patchResponse("/api/v4/schemas/$this->featureSchema/tables/$this->featureTable/features/", $keys);
+        return $this->patchResponse($this->baseUri(), $keys);
     }
 
     /**
@@ -430,12 +430,18 @@ class Feature extends AbstractApi
         return new NoContentResponse();
     }
 
+    /** Where the features of the layer are addressed on this route; Location headers and links are built from it. */
+    protected function baseUri(): string
+    {
+        return "/api/v4/schemas/$this->featureSchema/tables/$this->featureTable/features/";
+    }
+
     /**
      * Builds the WFS context for the JWT identity. tokenAuth: true makes the
      * transaction handler skip HTTP Basic auth — authorization already ran via
      * Authorization::check in authorizeLayer().
      */
-    private function buildContext(): Context
+    protected function buildContext(): Context
     {
         $jwt = $this->route->jwt['data'];
         $connection = new Connection(user: $jwt['uid'], database: $jwt['database'], schema: $this->featureSchema);
@@ -462,7 +468,7 @@ class Feature extends AbstractApi
      *
      * @throws GC2Exception
      */
-    private function authorizeLayer(Context $ctx, bool $transaction): void
+    protected function authorizeLayer(Context $ctx, bool $transaction): void
     {
         $rel = "$this->featureSchema.$this->featureTable";
         $auth = $ctx->model()->getGeometryColumns($rel, 'authentication');
