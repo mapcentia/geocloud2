@@ -177,6 +177,96 @@ class KeyvalueV4ApiCest
 
     // ---- update ----------------------------------------------------------
 
+    // ---- prefix --------------------------------------------------------
+
+    // ?prefix= narrows the list to keys that start with it. "_" and "%" are the characters
+    // themselves, not LIKE wildcards: "sub_p" must not match a key such as "subXp...".
+    public function listCanBeNarrowedToAPrefix(ApiTester $I)
+    {
+        $keys = function (string $prefix) use ($I): array {
+            $I->sendGET('/api/v4/keyvalue?prefix=' . urlencode($prefix));
+            $I->seeResponseCodeIs(HttpCode::OK);
+            $keys = array_column(json_decode($I->grabResponse(), true), 'key');
+            sort($keys);
+            return $keys;
+        };
+        $this->asSub($I);
+        $I->assertSame([$this->subPrivate, $this->subPublic], $keys('sub_'));
+        $I->assertSame([$this->superPublic], $keys('super_'), "a sub-user's prefix list holds public keys of others, not private ones");
+        $I->assertSame([], $keys('sub%'));
+        $I->assertSame([], $keys('su__p'));
+        $I->assertSame([], $keys('no_such_prefix_'));
+        $this->asSuper($I);
+        $I->assertSame([$this->superPrivate, $this->superPublic], $keys('super_'));
+    }
+
+    // ---- without a token -------------------------------------------------
+
+    // A public key can be read by anyone who knows it, in the shape of the token route.
+    public function aPublicKeyIsReadableWithoutAToken(ApiTester $I)
+    {
+        $I->deleteHeader('Authorization');
+        $I->haveHttpHeader('Accept', 'application/json');
+        $I->sendGET('/api/v4/keyvalue/database/' . $this->userId . '/' . $this->superPublic);
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $row = json_decode($I->grabResponse(), true);
+        $I->assertSame(['id', 'key', 'value', 'owner', 'public'], array_keys($row));
+        $I->assertSame($this->superPublic, $row['key']);
+        $I->assertSame(['a' => 2], $row['value']);
+        $I->assertTrue($row['public']);
+
+        $I->sendGET('/api/v4/keyvalue/database/' . $this->userId . '/' . $this->subPublic . '?paths=b');
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $I->assertArrayHasKey('b', json_decode($I->grabResponse(), true)['value']);
+    }
+
+    // A private key answers exactly as a key that does not exist.
+    public function aPrivateKeyIsNotThereWithoutAToken(ApiTester $I)
+    {
+        $I->deleteHeader('Authorization');
+        $I->haveHttpHeader('Accept', 'application/json');
+        foreach ([$this->superPrivate, $this->subPrivate, 'no_such_key_' . $this->date->getTimestamp()] as $key) {
+            $I->sendGET('/api/v4/keyvalue/database/' . $this->userId . '/' . $key);
+            $I->seeResponseCodeIs(HttpCode::NOT_FOUND);
+            $I->seeResponseContainsJson(['errorCode' => 'KEY_NOT_FOUND']);
+        }
+    }
+
+    // A key written through v2 has no owner; v4 treats it as public, also without a token.
+    public function aKeyWithoutOwnerIsReadableWithoutAToken(ApiTester $I)
+    {
+        $key = 'ownerless_' . $this->date->getTimestamp();
+        $I->deleteHeader('Authorization');
+        $I->haveHttpHeader('Content-Type', 'application/json');
+        $I->sendPOST('/api/v2/keyvalue/' . $this->userId . '/' . $key, json_encode(['legacy' => 1]));
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $I->sendGET('/api/v4/keyvalue/database/' . $this->userId . '/' . $key);
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $row = json_decode($I->grabResponse(), true);
+        $I->assertSame(['legacy' => 1], $row['value']);
+        $I->assertNull($row['owner']);
+    }
+
+    // Only single keys are read without a token: no list, no writing.
+    public function theTokenLessRouteNeitherListsNorWrites(ApiTester $I)
+    {
+        $I->deleteHeader('Authorization');
+        $I->haveHttpHeader('Content-Type', 'application/json');
+        $I->haveHttpHeader('Accept', 'application/json');
+        // Without a key the public route does not match; what is left is the token route
+        $I->sendGET('/api/v4/keyvalue/database/' . $this->userId);
+        $I->seeResponseCodeIs(HttpCode::UNAUTHORIZED);
+        $I->sendPOST('/api/v4/keyvalue/database/' . $this->userId . '/anonymous_' . $this->date->getTimestamp(), json_encode(['value' => ['a' => 1], 'public' => true]));
+        $I->seeResponseCodeIs(HttpCode::NOT_ACCEPTABLE);
+        $I->sendDELETE('/api/v4/keyvalue/database/' . $this->userId . '/' . $this->superPublic);
+        $I->seeResponseCodeIs(HttpCode::NOT_ACCEPTABLE);
+        $I->sendGET('/api/v4/keyvalue/database/no_such_database_' . $this->date->getTimestamp() . '/x');
+        $I->seeResponseCodeIs(HttpCode::NOT_FOUND);
+        $I->seeResponseContainsJson(['errorCode' => 'DATABASE_NOT_FOUND']);
+    }
+
+    // ---- update --------------------------------------------------------
+
     public function subCanUpdateOwnKey(ApiTester $I)
     {
         $this->asSub($I);

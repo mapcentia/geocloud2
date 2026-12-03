@@ -69,7 +69,7 @@ class Keyvalue extends AbstractApi
      * @param array<string,mixed> $row
      * @return array<string,mixed>
      */
-    private function present(array $row): array
+    public static function present(array $row): array
     {
         return [
             'id' => isset($row['id']) ? (int)$row['id'] : null,
@@ -86,6 +86,7 @@ class Keyvalue extends AbstractApi
     #[OA\Get(path: '/api/v4/keyvalue/{key}', operationId: 'getKeyvalue', description: "Get a key, or list all visible keys.", tags: ['Keyvalue'])]
     #[OA\Parameter(name: 'key', description: 'Key to fetch', in: 'path', required: false, schema: new OA\Schema(type: 'string'), example: 'my_key')]
     #[OA\Parameter(name: 'paths', description: "Project only the named JSON sub-trees of the value. Comma-separated paths, each a dot-separated segment sequence, e.g. 'user.name,active'. The result value is keyed by each path string.", in: 'query', required: false, schema: new OA\Schema(type: 'string'), example: 'user.name,active')]
+    #[OA\Parameter(name: 'prefix', description: "When listing: only keys that start with this text, e.g. 'state_snapshot_'. Plain text, not a pattern.", in: 'query', required: false, schema: new OA\Schema(type: 'string'), example: 'state_snapshot_')]
     #[OA\Response(response: 200, description: 'Ok')]
     #[OA\Response(response: 404, description: 'Not found')]
     #[AcceptableAccepts(['application/json', '*/*'])]
@@ -95,16 +96,18 @@ class Keyvalue extends AbstractApi
         $key = $this->route->getParam('key');
         $uid = $this->route->jwt["data"]["uid"];
         $isSuperUser = $this->route->jwt["data"]["superUser"];
-        $paths = empty($_GET['paths']) ? null : $this->parsePaths($_GET['paths']);
+        $paths = empty($_GET['paths']) ? null : self::parsePaths($_GET['paths']);
 
-        $data = $this->keyValue->getForUser($key, $uid, $isSuperUser, $paths);
+        $prefix = isset($_GET['prefix']) && is_string($_GET['prefix']) ? $_GET['prefix'] : null;
+
+        $data = $this->keyValue->getForUser($key, $uid, $isSuperUser, $paths, empty($key) ? $prefix : null);
         if (!empty($key)) {
             if (empty($data)) {
                 throw new GC2Exception("Not found", 404, null, "KEY_NOT_FOUND");
             }
-            return $this->getResponse([$this->present($data)], single: true);
+            return $this->getResponse([self::present($data)], single: true);
         }
-        return $this->getResponse(array_map(fn($r) => $this->present($r), $data));
+        return $this->getResponse(array_map(fn($r) => self::present($r), $data));
     }
 
     /**
@@ -116,7 +119,7 @@ class Keyvalue extends AbstractApi
      * @return array<string>
      * @throws GC2Exception On an empty path or an empty segment.
      */
-    private function parsePaths(string $raw): array
+    public static function parsePaths(string $raw): array
     {
         $paths = explode(',', $raw);
         foreach ($paths as $path) {

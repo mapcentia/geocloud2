@@ -49,11 +49,60 @@ class Keyvalue extends Model
      *        named sub-trees are returned, keyed by the path string. Every segment
      *        is bound as a parameter (never interpolated), so the paths are safe
      *        even though they are client-supplied.
+     * @param string|null $prefix Only keys that start with this text (list only).
      * @return array<mixed> Rows shaped as id,key,value,owner,public. A single-key
      *                      fetch returns one row or [] when not found/visible.
      * @throws Exception
      */
-    public function getForUser(?string $key, string $uid, bool $isSuperUser, ?array $paths = null): array
+    public function getForUser(?string $key, string $uid, bool $isSuperUser, ?array $paths = null, ?string $prefix = null): array
+    {
+        [$valueSelect, $params] = self::valueSelect($paths);
+        $sql = "SELECT id, key, $valueSelect AS value, owner, public FROM settings.key_value WHERE 1=1";
+        if ($key !== null) {
+            $sql .= " AND key = :key";
+            $params["key"] = $key;
+        }
+        if ($prefix !== null && $prefix !== '') {
+            // The prefix is text, not a pattern: its own "%", "_" and "\" are escaped
+            $sql .= " AND key LIKE :prefix ESCAPE '\\'";
+            $params["prefix"] = addcslashes($prefix, '%_\\') . '%';
+        }
+        if (!$isSuperUser) {
+            $sql .= " AND (owner = :uid OR public = TRUE OR owner IS NULL)";
+            $params["uid"] = $uid;
+        }
+        $sql .= " ORDER BY updated DESC, id DESC";
+
+        $res = $this->prepare($sql);
+        $res->execute($params);
+        return $key !== null ? ($this->fetchRow($res) ?: []) : ($this->fetchAll($res, "assoc") ?: []);
+    }
+
+    /**
+     * Reads one key for a caller without identity: a public row or a legacy row without an
+     * owner, which v4 treats as public. Anything else is not there for this caller.
+     *
+     * @param array<string>|null $paths as in getForUser()
+     * @return array<mixed> The row shaped as id,key,value,owner,public, or [] .
+     * @throws Exception
+     */
+    public function getPublic(string $key, ?array $paths = null): array
+    {
+        [$valueSelect, $params] = self::valueSelect($paths);
+        $params["key"] = $key;
+        $res = $this->prepare("SELECT id, key, $valueSelect AS value, owner, public FROM settings.key_value WHERE key = :key AND (public = TRUE OR owner IS NULL)");
+        $res->execute($params);
+        return $this->fetchRow($res) ?: [];
+    }
+
+    /**
+     * The SELECT expression for the value, whole or projected to $paths, and its bound
+     * parameters.
+     *
+     * @param array<string>|null $paths
+     * @return array{0: string, 1: array<string,string>}
+     */
+    private static function valueSelect(?array $paths): array
     {
         $params = [];
         $valueSelect = "value";
@@ -74,20 +123,7 @@ class Keyvalue extends Model
             }
             $valueSelect = "json_build_object(" . implode(",", $parts) . ")";
         }
-        $sql = "SELECT id, key, $valueSelect AS value, owner, public FROM settings.key_value WHERE 1=1";
-        if ($key !== null) {
-            $sql .= " AND key = :key";
-            $params["key"] = $key;
-        }
-        if (!$isSuperUser) {
-            $sql .= " AND (owner = :uid OR public = TRUE OR owner IS NULL)";
-            $params["uid"] = $uid;
-        }
-        $sql .= " ORDER BY updated DESC, id DESC";
-
-        $res = $this->prepare($sql);
-        $res->execute($params);
-        return $key !== null ? ($this->fetchRow($res) ?: []) : ($this->fetchAll($res, "assoc") ?: []);
+        return [$valueSelect, $params];
     }
 
     /**
