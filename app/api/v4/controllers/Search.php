@@ -101,8 +101,8 @@ use OpenApi\Attributes as OA;
 #[Controller(route: 'api/v4/schemas/{schema}/tables/{table}/search', scope: Scope::SUB_USER_ALLOWED)]
 class Search extends AbstractApi
 {
-    private string $schemaName;
-    private string $tableName;
+    protected string $schemaName;
+    protected string $tableName;
 
     public function __construct(public Route2 $route, Connection $connection)
     {
@@ -110,15 +110,21 @@ class Search extends AbstractApi
         $this->resource = 'search';
     }
 
-    private function initParams(): void
+    protected function initParams(): void
     {
         $this->schemaName = (string)$this->route->getParam('schema');
         $this->tableName = (string)$this->route->getParam('table');
     }
 
+    /** The database whose index is searched: the token's. */
+    protected function database(): string
+    {
+        return (string)$this->route->jwt['data']['database'];
+    }
+
     private function indexName(): string
     {
-        return $this->route->jwt['data']['database'] . "_" . $this->schemaName . "_" . $this->tableName;
+        return $this->database() . "_" . $this->schemaName . "_" . $this->tableName;
     }
 
     private function assertOwner(): void
@@ -193,7 +199,7 @@ class Search extends AbstractApi
      *
      * @throws GC2Exception 403 INSUFFICIENT_PRIVILEGES or 403 GEOFENCE_RULES_APPLY
      */
-    private function assertCanSearch(): void
+    protected function assertCanSearch(): void
     {
         new SnapshotAuthorizer($this->connection)
             ->assertCanRead($this->route->jwt['data'], $this->schemaName, $this->tableName, 'the search index');

@@ -87,9 +87,12 @@ final class SnapshotAuthorizer
      * deliberate: a snapshot is not bound to a service or request, so a rule
      * that filters the relation for *any* of them blocks it.
      *
+     * A caller without identity passes `*` as uid: only rules written for
+     * everyone match it.
+     *
      * @param list<string>|null $groups
      */
-    private function isGeofenced(string $uid, ?array $groups, string $schema, string $relation): bool
+    public function isGeofenced(string $uid, ?array $groups, string $schema, string $relation): bool
     {
         $rules = new Rule(connection: $this->connection)->get();
         if ($rules === []) {
