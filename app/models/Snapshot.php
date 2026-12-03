@@ -329,8 +329,8 @@ class Snapshot extends Model
      * registered geometry column — a non-spatial table, or one never seen by
      * the GUI — is simply absent, and the caller falls back.
      *
-     * Reads settings.geometry_columns_view rather than the
-     * settings.geometry_columns_join table, because only the view carries
+     * Reads the view's rows (through settings.getColumns()) rather than the
+     * settings.geometry_columns_join table, because only they carry
      * f_table_schema/f_table_name (the table is keyed by _key_). A relation
      * with several geometry columns yields several rows; the first one that
      * has any metadata wins.
@@ -344,17 +344,14 @@ class Snapshot extends Model
         if ($relations === []) {
             return [];
         }
-        $names = [];
-        $params = [];
-        foreach ($relations as $i => $relation) {
-            $names[] = ":r$i";
-            $params["r$i"] = $relation;
-        }
-        $sql = "SELECT f_table_schema, f_table_name, f_table_title, f_table_abstract, tags
-                FROM settings.geometry_columns_view
-                WHERE f_table_schema || '.' || f_table_name IN (" . implode(', ', $names) . ")";
-        $res = $this->prepare($sql);
-        $this->execute($res, $params);
+        // settings.getColumns() applies the condition inside each half of the view; a
+        // filter on the view itself would have it built for the whole database first.
+        $in = implode(', ', array_map(fn(string $relation) => self::sqlLiteral($relation), $relations));
+        $res = $this->selectColumnsWhere(
+            "f_table_schema || '.' || f_table_name IN ($in)",
+            "r_table_schema || '.' || r_table_name IN ($in)",
+            select: 'f_table_schema, f_table_name, f_table_title, f_table_abstract, tags',
+        );
 
         $meta = [];
         foreach ($this->fetchAll($res, 'assoc') as $row) {

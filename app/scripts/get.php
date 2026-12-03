@@ -1677,7 +1677,7 @@ function cleanUp(int $success = 0): void
         try {
             $layer->updateLastmodified(schema: $schema, table: $safeName);
             print "\nInfo: Last modified value updated";
-            $layer->insertDefaultMeta();
+            $layer->insertDefaultMeta($schema);
         } catch (Throwable $e) {
             print "\nNotice: no layer metadata to update for {$schema}.{$safeName}: " . $e->getMessage();
         }

@@ -15,6 +15,7 @@ use app\inc\Connection;
 use app\inc\Globals;
 use app\inc\Session;
 use PDO;
+use PDOStatement;
 use PDOException;
 use Phpfastcache\Exceptions\PhpfastcacheInvalidArgumentException;
 use Phpfastcache\Exceptions\PhpfastcacheLogicException;
@@ -81,10 +82,21 @@ class Layer extends Table
      */
     public function getGeometryColumnsFromTable(string $schema, string $table): array
     {
-        $sql = "select f_geometry_column from settings.geometry_columns_view where f_table_name=:table and f_table_schema=:schema";
-        $res = $this->prepare($sql);
-        $this->execute($res, ['table' => $table, 'schema' => $schema]);
-        return $res->fetchAll(PDO::FETCH_COLUMN);
+        return $this->selectColumnsOfRelation($schema, $table, 'f_geometry_column')->fetchAll(PDO::FETCH_COLUMN);
+    }
+
+    /**
+     * The layer rows of one relation, through settings.getColumns(): it applies the
+     * condition inside each half of settings.geometry_columns_view, where a filter on the
+     * view itself has it built for the whole database first.
+     *
+     * @param string $select the select list, a trusted constant
+     */
+    private function selectColumnsOfRelation(string $schema, string $table, string $select): PDOStatement
+    {
+        $s = self::sqlLiteral($schema);
+        $t = self::sqlLiteral($table);
+        return $this->selectColumnsWhere("f_table_schema = $s AND f_table_name = $t", "r_table_schema = $s AND r_table_name = $t", select: $select);
     }
 
     /**
@@ -95,10 +107,7 @@ class Layer extends Table
      */
     public function getPrivilegesAsArray(string $schema, string $table): array
     {
-        $sql = "select distinct privileges from settings.geometry_columns_view where f_table_name=:table and f_table_schema=:schema";
-        $res = $this->prepare($sql);
-        $this->execute($res, ['table' => $table, 'schema' => $schema]);
-        $privileges = $res->fetchAll(PDO::FETCH_COLUMN);
+        $privileges = $this->selectColumnsOfRelation($schema, $table, 'distinct privileges')->fetchAll(PDO::FETCH_COLUMN);
         $response = [];
         $p = [];
         foreach ($privileges as $privilege) {
@@ -1037,29 +1046,47 @@ class Layer extends Table
     }
 
     /**
-     * Inserts default metadata into the `settings.geometry_columns_join` table for rows
-     * in the `settings.geometry_columns_view` where the `_key_` field is null and the key
-     * does not begin with an underscore.
+     * Gives every relation that has no row in settings.geometry_columns_join one, so it is
+     * a layer with default metadata. Relations in a schema whose name begins with an
+     * underscore are left out.
      *
-     * This method prepares and executes an SQL statement to perform the insertion operation
-     * and returns the operation's success status and the number of affected rows.
+     * With a schema only that schema is looked at, through settings.getColumns(), which is
+     * several times cheaper than the whole view on a database with many relations. Pass
+     * it whenever the caller knows which schema it just changed or is about to read.
      *
-     * @return array<string, mixed> Associative array containing the success status as a boolean
-     *                              and the count of rows affected by the insertion.
+     * @return array<string, mixed> success and the number of rows inserted
      */
-    public function insertDefaultMeta(): array
+    public function insertDefaultMeta(?string $schema = null): array
     {
         $key = "f_table_schema || '.' || f_table_name || '.' || f_geometry_column";
-        $sql = "with t as (select $key as key
-                    from settings.geometry_columns_view
-                    where _key_ isnull)
-                insert into settings.geometry_columns_join(_key_) select * from t where left(key, 1) != '_'";
-
-        $res = $this->prepare($sql);
-        $this->execute($res);
+        $insert = "insert into settings.geometry_columns_join(_key_) select key from t where left(key, 1) != '_'";
+        if ($schema === null) {
+            $res = $this->prepare("with t as (select $key as key from settings.geometry_columns_view where _key_ isnull) $insert");
+            $this->execute($res);
+        } else {
+            $literal = self::sqlLiteral($schema);
+            $missing = "geometry_columns_join._key_ IS NULL";
+            $res = $this->prepare("with t as (select $key as key from settings.getColumns(:g, :r)) $insert");
+            $this->execute($res, ['g' => "$missing AND f_table_schema = $literal", 'r' => "$missing AND r_table_schema = $literal"]);
+        }
         $response['success'] = true;
         $response['count'] = $res->rowCount();
         return $response;
+    }
+
+    /**
+     * The geometry type of every layer in a schema, by layer key.
+     *
+     * @return array<string, string>
+     */
+    public function getGeometryTypes(string $schema): array
+    {
+        // settings.getColumns() applies the schema condition inside the view's two halves;
+        // a filter on the view itself would have it built for the whole database first.
+        $literal = self::sqlLiteral($schema);
+        $res = $this->selectColumnsWhere("f_table_schema = $literal", "r_table_schema = $literal",
+            select: "f_table_schema || '.' || f_table_name || '.' || f_geometry_column AS key, type");
+        return array_column($this->fetchAll($res, "assoc"), 'type', 'key');
     }
 
     /**

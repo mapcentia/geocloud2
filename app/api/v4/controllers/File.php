@@ -23,7 +23,9 @@ use app\inc\Input;
 use app\inc\Model;
 use app\inc\Route2;
 use app\inc\Session;
+use app\models\Classification;
 use app\models\Layer;
+use app\models\Mapfile;
 use Exception;
 use OpenApi\Attributes as OA;
 use Symfony\Component\Validator\Constraints as Assert;
@@ -289,7 +291,7 @@ class File extends AbstractApi
      * @return Response
      * @throws Exception
      */
-    #[OA\Post(path: '/api/v4/file/process', operationId: 'postFileProcess', description: 'Import a staged file into a target schema/table. Supports dry-run, append, SRS, and more.', tags: ['File'])]
+    #[OA\Post(path: '/api/v4/file/process', operationId: 'postFileProcess', description: 'Import a staged file into a target schema/table. Supports dry-run, append, SRS, and more. A layer the import creates gets one class, so it draws in WMS straight away: points a circle of size 10, polygons a fill and an outline, lines a width of 1, each in a random colour. Appending to an existing table changes no styling.', tags: ['File'])]
     #[OA\RequestBody(description: 'Import options and target information.', required: true, content: new OA\JsonContent(ref: "#/components/schemas/FileProcessRequest"))]
     #[OA\Response(response: 200, description: 'Files processed.', content: new OA\JsonContent(type: "array", items: new OA\Items(ref: "#/components/schemas/FileProcessResponse")))]
     #[OA\Response(response: 404, description: 'Not found')]
@@ -309,8 +311,14 @@ class File extends AbstractApi
                 $this->runPreExtension('processImport', new Model(connection: $this->connection), $result);
                 $data->import = true;
             }
+            // What the schema held before, to tell the layers this import creates from the rest
+            $layer = new Layer(connection: $this->connection);
+            $before = $data->import ? $layer->getGeometryTypes($schema) : [];
             $result = $this->import($schema, $fileName, $data);
-            new Layer(connection: $this->connection)->insertDefaultMeta();
+            $layer->insertDefaultMeta($data->import ? $schema : null);
+            if ($data->import) {
+                $this->styleNewLayers($schema, array_diff_key($layer->getGeometryTypes($schema), $before));
+            }
             $response = [];
             foreach ($result['data'] as $v) {
                 $r['driver'] = $v['driver'];
@@ -326,6 +334,30 @@ class File extends AbstractApi
             return new PostResponse(data: $response);
         } catch (Throwable $e) {
             throw new GC2Exception($e->getMessage(), $e->getCode(), null, "FILE_IMPORT_ERROR");
+        }
+    }
+
+    /**
+     * Gives each layer the import created one class, so it draws in WMS without anyone
+     * styling it first (see Classification::defaultClass). Appending to an existing table
+     * creates no layer, and so changes no styling.
+     *
+     * @param array<string, string> $layers geometry type by layer key
+     * @throws GC2Exception
+     */
+    private function styleNewLayers(string $schema, array $layers): void
+    {
+        $styled = false;
+        foreach ($layers as $key => $type) {
+            $table = explode('.', $key)[1];
+            $styled = new Classification(table: $key, connection: $this->connection)->addDefaultClassIfNone((string)$type, $table) || $styled;
+        }
+        if ($styled) {
+            $connection = clone $this->connection;
+            $connection->schema = $schema;
+            $mapfile = new Mapfile(connection: $connection);
+            $mapfile->writeMapfile($mapfile->generateWms(), 'wms');
+            $mapfile->writeMapfile($mapfile->generateWfs(), 'wfs');
         }
     }
 

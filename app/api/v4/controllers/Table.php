@@ -194,7 +194,7 @@ class Table extends AbstractApi
                 $list[] = $r['tableName'];
             }
         });
-        new Layer(connection: $this->connection)->insertDefaultMeta();
+        new Layer(connection: $this->connection)->insertDefaultMeta($this->schema[0]);
         $baseUri = "/api/v4/schemas/{$this->schema[0]}/tables/";
         return $this->postResponse($baseUri, $list);
     }

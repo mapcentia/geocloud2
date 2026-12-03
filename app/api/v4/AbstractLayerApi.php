@@ -39,7 +39,7 @@ abstract class AbstractLayerApi extends AbstractApi
         }
         $this->initiate(schema: $parts[0], relation: $parts[1]);
         $layerModel = new LayerModel(connection: $this->connection);
-        $layerModel->insertDefaultMeta();
+        $layerModel->insertDefaultMeta($parts[0]);
         if (!$layerModel->doesLayerExist($layer)) {
             throw new GC2Exception("Layer not found", 404, null, "LAYER_NOT_FOUND");
         }

@@ -757,6 +757,48 @@ class Classification extends Model
     }
 
     /**
+     * The one class a layer gets when it has none, so that it draws at all: a point is a
+     * circle of size 10, a polygon has a fill and an outline, a line is 1 wide. Every
+     * colour is random, so layers imported together can be told apart on a map.
+     *
+     * Null for a geometry type with no single way to be drawn (mixed geometry, raster).
+     *
+     * @return array{name: string, sortid: int, styles: list<array<string, mixed>>}|null
+     */
+    public static function defaultClass(string $geometryType, string $name): ?array
+    {
+        $style = match (strtoupper($geometryType)) {
+            'POINT', 'MULTIPOINT' => ['symbol' => 'circle', 'size' => 10, 'color' => Util::randHexColor()],
+            'POLYGON', 'MULTIPOLYGON' => ['color' => Util::randHexColor(), 'outlinecolor' => Util::randHexColor()],
+            'LINE', 'LINESTRING', 'MULTILINESTRING' => ['width' => 1, 'color' => Util::randHexColor()],
+            default => null,
+        };
+        if ($style === null) {
+            return null;
+        }
+        return ['name' => $name, 'sortid' => 10, 'styles' => [['sortid' => 10] + $style]];
+    }
+
+    /**
+     * Gives the layer its default class if it has no classes. A layer someone has styled
+     * is left alone.
+     *
+     * @return bool whether a class was added
+     */
+    public function addDefaultClassIfNone(string $geometryType, string $name): bool
+    {
+        if ($this->readRawClasses()) {
+            return false;
+        }
+        $class = self::defaultClass($this->geometryType ?: $geometryType, $name);
+        if ($class === null) {
+            return false;
+        }
+        $this->insertClasses([$class]);
+        return true;
+    }
+
+    /**
      * Creates a single class definition and stores it based on the provided data and color.
      *
      * @param object $data The data object containing the class details and custom settings.
