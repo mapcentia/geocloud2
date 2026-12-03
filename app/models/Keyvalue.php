@@ -292,19 +292,27 @@ class Keyvalue extends Model
         }
         // HACK get rid of unnecessary meta in Vidi snapshots
         if (isset($urlVars["like"]) && $urlVars["like"] == "state_snapshot_%" && empty(App::$param['dontStripMetaInSnapShots'])) {
+            // Decoded to objects, not arrays: as a PHP array an empty JSON object in what
+            // is left would be encoded as an empty list.
+            $strip = function (?string $json): ?string {
+                $parsed = !empty($json) ? json_decode($json) : null;
+                if (!is_object($parsed)) {
+                    return null;
+                }
+                unset($parsed->snapshot);
+                return (array)$parsed ? json_encode($parsed) : null;
+            };
             if (isset($response["data"][0]) && !is_array($response["data"][0])) {
-                $parsed = !empty($response["data"]["value"]) ? json_decode($response["data"]["value"], true) : [];
-                unset($parsed["snapshot"]);
-                if ($parsed)
-                    $response["data"]["value"] = json_encode($parsed);
+                $stripped = $strip($response["data"]["value"] ?? null);
+                if ($stripped !== null)
+                    $response["data"]["value"] = $stripped;
                 else
                     $response["data"] = [];
             } else {
                 foreach ($response["data"] as $key => $value) {
-                    $parsed = json_decode($value["value"], true);
-                    unset($parsed["snapshot"]);
-                    if ($parsed)
-                        $response["data"][$key]["value"] = json_encode($parsed);
+                    $stripped = $strip($value["value"] ?? null);
+                    if ($stripped !== null)
+                        $response["data"][$key]["value"] = $stripped;
                     else
                         $response["data"][$key] = [];
                 }

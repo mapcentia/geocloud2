@@ -36,6 +36,7 @@ and this project adheres to [CalVer](https://calver.org/).
 - The symbol definitions in a generated mapfile are written from the same list the new endpoint serves. The symbols are the same; the text differs in spacing and keyword case, so a regenerated mapfile shows a diff there.
 
 ### Fixed
+- The key/value store turned an empty JSON object into an empty list (`{}` became `[]`), also when nested. `POST` and `PATCH /api/v4/keyvalue` stored it that way, every v4 read (with a token, the list, `paths` and the token-less route) answered that way for a value stored correctly, and so did the v2 list of snapshots (`like=state_snapshot_%`). Objects now stay objects. Values already stored with a list are not changed.
 - Building the search index of a relation without rows failed; it now gives an empty index.
 - `PUT /api/v4/schemas/{schema}/tables/{table}/search` (build search index) no longer stops after 30 seconds of PHP time on a large relation, which left an index with part of the rows and no sign of it. The build now runs to the end, also when the client stops waiting, and a build that fails leaves no index, so searches answer `404 INDEX_NOT_FOUND` rather than partial results.
 - `geo_format` (`wkt` or `geojson`) on `POST /api/v4/sql` was accepted and ignored, so `csv` and `excel` came without their geometry columns. It is now passed on, and is described in the OpenAPI document.

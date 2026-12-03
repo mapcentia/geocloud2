@@ -423,6 +423,101 @@ class KeyvalueV4ApiCest
         $I->seeResponseContainsJson(['errorCode' => 'INVALID_PATHS']);
     }
 
+    // ---- empty objects ---------------------------------------------------
+
+    // An empty JSON object is not an empty list. A client that stores state under names
+    // in an object must get the object back, also when it was empty and also when nested.
+    private const string EMPTIES = '{"snapshot":{"modules":{},"meta":{},"layers":[]},"settings":{}}';
+
+    private function assertEmptiesKept(ApiTester $I, string $json, string $where): void
+    {
+        foreach (['"modules":{}', '"meta":{}', '"settings":{}', '"layers":[]'] as $part) {
+            $I->assertStringContainsString($part, $json, "$where keeps $part");
+        }
+    }
+
+    public function emptyObjectsSurviveAPostAndEveryRead(ApiTester $I)
+    {
+        $key = 'empties_' . $this->date->getTimestamp();
+        $this->asSuper($I);
+        $I->sendPOST('/api/v4/keyvalue/' . $key, '{"value":' . self::EMPTIES . ',"public":true}');
+        $I->seeResponseCodeIs(HttpCode::CREATED);
+
+        $I->sendGET('/api/v4/keyvalue/' . $key);
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $this->assertEmptiesKept($I, $I->grabResponse(), 'a read with a token');
+
+        $I->sendGET('/api/v4/keyvalue?prefix=' . $key);
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $this->assertEmptiesKept($I, $I->grabResponse(), 'a list');
+
+        $I->sendGET('/api/v4/keyvalue/' . $key . '?paths=snapshot.modules,settings');
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $I->assertStringContainsString('"snapshot.modules":{}', $I->grabResponse());
+        $I->assertStringContainsString('"settings":{}', $I->grabResponse());
+
+        $I->deleteHeader('Authorization');
+        $I->sendGET('/api/v4/keyvalue/database/' . $this->userId . '/' . $key);
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $this->assertEmptiesKept($I, $I->grabResponse(), 'a read without a token');
+    }
+
+    public function emptyObjectsSurviveAPatch(ApiTester $I)
+    {
+        $key = 'empties_patched_' . $this->date->getTimestamp();
+        $this->asSuper($I);
+        $I->sendPOST('/api/v4/keyvalue/' . $key, '{"value":{"a":1}}');
+        $I->seeResponseCodeIs(HttpCode::CREATED);
+        $I->stopFollowingRedirects();
+        $I->sendPATCH('/api/v4/keyvalue/' . $key, '{"value":' . self::EMPTIES . '}');
+        $I->seeResponseCodeIs(HttpCode::SEE_OTHER);
+        $I->sendGET('/api/v4/keyvalue/' . $key);
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $this->assertEmptiesKept($I, $I->grabResponse(), 'a patched value');
+    }
+
+    public function aValueThatIsAnEmptyObjectStaysOne(ApiTester $I)
+    {
+        $key = 'empty_value_' . $this->date->getTimestamp();
+        $this->asSuper($I);
+        $I->sendPOST('/api/v4/keyvalue/' . $key, '{"value":{}}');
+        $I->seeResponseCodeIs(HttpCode::CREATED);
+        $I->sendGET('/api/v4/keyvalue/' . $key);
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $I->assertStringContainsString('"value":{}', $I->grabResponse());
+    }
+
+    // A key written through v2 is stored as sent; v4 must not change its shape on the way out.
+    public function emptyObjectsWrittenThroughV2AreReadAsObjects(ApiTester $I)
+    {
+        $key = 'empties_v2_' . $this->date->getTimestamp();
+        $I->deleteHeader('Authorization');
+        $I->haveHttpHeader('Content-Type', 'application/json');
+        $I->sendPOST('/api/v2/keyvalue/' . $this->userId . '/' . $key, self::EMPTIES);
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $I->sendGET('/api/v4/keyvalue/database/' . $this->userId . '/' . $key);
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $this->assertEmptiesKept($I, $I->grabResponse(), 'a v2 key read through v4');
+    }
+
+    // The v2 list of Vidi snapshots drops each value's "snapshot" and re-encodes the rest;
+    // an empty object in the rest must stay an object there too.
+    public function v2SnapshotListKeepsEmptyObjects(ApiTester $I)
+    {
+        $key = 'state_snapshot_' . $this->date->getTimestamp();
+        $I->deleteHeader('Authorization');
+        $I->haveHttpHeader('Content-Type', 'application/json');
+        $I->sendPOST('/api/v2/keyvalue/' . $this->userId . '/' . $key, '{"title":"t","extra":{},"tags":[],"snapshot":{"modules":{}}}');
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $I->sendGET('/api/v2/keyvalue/' . $this->userId . '?like=state_snapshot_%25');
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $rows = json_decode($I->grabResponse(), true)['data'];
+        $value = array_values(array_filter($rows, fn($r) => ($r['key'] ?? null) === $key))[0]['value'];
+        $I->assertStringContainsString('"extra":{}', $value);
+        $I->assertStringContainsString('"tags":[]', $value);
+        $I->assertStringNotContainsString('snapshot', $value);
+    }
+
     // ---- validation ------------------------------------------------------
 
     public function shouldRejectPostWithoutValue(ApiTester $I)

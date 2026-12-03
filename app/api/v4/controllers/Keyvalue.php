@@ -74,7 +74,8 @@ class Keyvalue extends AbstractApi
         return [
             'id' => isset($row['id']) ? (int)$row['id'] : null,
             'key' => $row['key'],
-            'value' => isset($row['value']) ? json_decode($row['value'], true) : null,
+            // Decoded to objects, not arrays: as a PHP array an empty JSON object is an empty list
+            'value' => isset($row['value']) ? json_decode($row['value']) : null,
             'owner' => $row['owner'],
             'public' => (bool)$row['public'],
         ];
@@ -108,6 +109,16 @@ class Keyvalue extends AbstractApi
             return $this->getResponse([self::present($data)], single: true);
         }
         return $this->getResponse(array_map(fn($r) => self::present($r), $data));
+    }
+
+    /**
+     * The request's `value` as JSON text, to be stored as sent. Decoded to objects, not
+     * arrays: as a PHP array an empty JSON object cannot be told from an empty list, and
+     * would be stored as `[]`.
+     */
+    private static function valueJson(): string
+    {
+        return json_encode(json_decode(Input::getBody())->value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
     }
 
     /**
@@ -154,7 +165,7 @@ class Keyvalue extends AbstractApi
         $body = json_decode(Input::getBody(), true);
 
         $this->keyValue->withTransaction(function () use ($key, $uid, $body) {
-            $this->keyValue->insertForUser($key, json_encode($body['value']), $uid, !empty($body['public']));
+            $this->keyValue->insertForUser($key, self::valueJson(), $uid, !empty($body['public']));
         });
         return $this->postResponse("/api/v4/keyvalue/", [$key]);
     }
@@ -176,7 +187,7 @@ class Keyvalue extends AbstractApi
         $uid = $this->route->jwt["data"]["uid"];
         $isSuperUser = $this->route->jwt["data"]["superUser"];
         $body = json_decode(Input::getBody(), true);
-        $value = array_key_exists('value', $body) ? json_encode($body['value']) : null;
+        $value = array_key_exists('value', $body) ? self::valueJson() : null;
         $public = array_key_exists('public', $body) ? (bool)$body['public'] : null;
 
         $this->keyValue->withTransaction(function () use ($key, $value, $public, $uid, $isSuperUser) {
