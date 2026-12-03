@@ -170,6 +170,21 @@ class SearchV4ApiCest
         $I->seeResponseContainsJson(['errorCode' => 'INDEX_NOT_FOUND']);
     }
 
+    /** A relation without rows gets an index that answers with no hits, not an error. */
+    public function shouldBuildIndexOfEmptyRelation(ApiTester $I)
+    {
+        $I->haveHttpHeader('Authorization', 'Bearer ' . $this->token);
+        $I->haveHttpHeader('Content-Type', 'application/json');
+        $I->sendPUT('/api/v4/schemas/' . $this->schemaName . '/tables/poi/search');
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $I->seeResponseContainsJson(['message' => 'Indexed 0 documents', 'errors' => false]);
+
+        $I->sendPOST('/api/v4/schemas/' . $this->schemaName . '/tables/poi/search',
+            json_encode(['query' => ['match_all' => new stdClass()]]));
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $I->assertSame(0, json_decode($I->grabResponse(), true)['hits']['total']['value']);
+    }
+
     public function shouldBuildSearchAndDropIndex(ApiTester $I)
     {
         $I->haveHttpHeader('Authorization', 'Bearer ' . $this->token);

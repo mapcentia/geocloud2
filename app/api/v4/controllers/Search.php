@@ -19,6 +19,7 @@ use app\inc\Input;
 use app\inc\Route2;
 use app\inc\snapshot\SnapshotAuthorizer;
 use app\opensearch\Client;
+use app\opensearch\IndexBuilder;
 use app\opensearch\OpenSearchException;
 use OpenApi\Attributes as OA;
 
@@ -242,55 +243,20 @@ class Search extends AbstractApi
         ignore_user_abort(true);
         $db = $this->route->jwt['data']['database'];
         $index = $this->indexName();
-        $fullTable = "$this->schemaName.$this->tableName";
-
-        // Elasticsearch::createMapFromTable() and Sql_to_es both fall back to the process-global
-        // DB context (app\conf\Connection::$param['postgisdb']) instead of the request-scoped
-        // Connection AbstractApi threads everywhere else, because neither takes a Connection
-        // param. Point that global at the JWT database before using them — each request runs in
-        // its own php-fpm process here, so this doesn't leak across requests.
-        \app\models\Database::setDb($db);
-
-        // Compose settings (default + optional per-db analysis) and mapping from the table.
-        $analysis = (new \app\models\Setting($this->connection))->getSearchAnalysis();
-        $body = \app\opensearch\SettingsComposer::compose($analysis);
-        $body['mappings'] = (new \app\models\Elasticsearch())->createMapFromTable($fullTable, modern: true);
-
         $client = new Client();
-        try {
-            if ($client->indexExists($index)) {
-                $client->deleteIndex($index);
-            }
-            $client->createIndex($index, $body);
-        } catch (OpenSearchException $e) {
-            throw $this->mapOpenSearchException($e, "INDEX_BUILD_ERROR");
-        }
 
-        // Bulk index rows through the reused Sql_to_es indexer.
-        $priObj = $this->table[0]->getPrimeryKey($fullTable);
-        $priKey = $priObj['attname'] ?? null;
-        if (!$priKey) {
-            $client->deleteIndex($index);
-            throw new GC2Exception("The relation has no primary key", 400, null, "INDEX_BUILD_ERROR");
-        }
         // An index that stops half way answers searches with part of the rows and nothing
         // tells the caller. So a build that does not complete leaves no index at all:
         // searches then say INDEX_NOT_FOUND until it is built again.
         try {
-            $api = new \app\models\Sql_to_es("4326");
-            $api->execQuery("set client_encoding='UTF8'", "PDO");
-            $res = $api->runSql("SELECT * FROM \"$this->schemaName\".\"$this->tableName\"", $this->schemaName, $this->tableName, $priKey, $db);
-        } catch (\Throwable $e) {
             $client->deleteIndex($index);
-            throw new GC2Exception("Bulk indexing failed: " . $e->getMessage(), 400, $e, "INDEX_BUILD_ERROR");
-        }
-        if (empty($res['success'])) {
+            $res = new IndexBuilder($this->connection, $client)->build($db, $this->schemaName, $this->tableName, $index);
+        } catch (OpenSearchException $e) {
+            throw $this->mapOpenSearchException($e, "INDEX_BUILD_ERROR");
+        } catch (GC2Exception $e) {
             $client->deleteIndex($index);
-            throw new GC2Exception($res['message'] ?? "Bulk indexing failed", 400, null, "INDEX_BUILD_ERROR");
+            throw $e;
         }
-
-        // Make freshly indexed documents immediately searchable for callers that build then search.
-        $client->refresh($index);
 
         return $this->getResponse([
             'index' => $index,

@@ -66,10 +66,14 @@ class Sql_to_es extends Model
      * @param $rel
      * @param $priKey
      * @param $db
+     * @param string|null $index index to write to, when it is not `<db>_<schema>_<rel>`
+     *        (a search job builds beside the live index)
+     * @param callable(int): bool|null $onBulk called after every bulk request with the
+     *        number of rows sent so far; returning false stops the run
      * @return array
      * @throws PhpfastcacheInvalidArgumentException|GuzzleException
      */
-    public function runSql($q, $schema, $rel, $priKey, $db)
+    public function runSql($q, $schema, $rel, $priKey, $db, ?string $index = null, ?callable $onBulk = null)
     {
         $response = [];
         $i = 0;
@@ -97,7 +101,7 @@ class Sql_to_es extends Model
         // We create a unique index name
         $errors = false;
         $errors_in = [];
-        $index = $db . "_" . $schema . "_" . $rel;
+        $index = $index ?? $db . "_" . $schema . "_" . $rel;
         $name = "_" . rand(1, 999999999) . microtime();
         $view = self::toAscii($name, null, "_");
         $sqlView = "CREATE TEMPORARY VIEW {$view} as {$q}";
@@ -200,23 +204,31 @@ class Sql_to_es extends Model
                     }
                     $json = "";
                     $bulKCount++;
+                    if ($onBulk !== null && $onBulk($i + 1) === false) {
+                        $this->rollback();
+                        return ['success' => false, 'message' => 'Stopped', 'code' => 499, 'stopped' => true];
+                    }
                 }
 
                 $i++;
             }
 
             // Index the last bulk
+            // (an empty relation, or one that ended on a bulk boundary, has nothing left to send)
             if ($json) {
                 $esResponse = $client->post($esUrl, ['body' => $json]);
-            }
-            $obj = json_decode($esResponse->getBody(), true);
-            if (isset($obj["errors"]) && $obj["errors"] == true) {
-                $errors = true;
-                $errors_in = array_merge($errors_in, $this->checkForErrors($obj));
+                $obj = json_decode($esResponse->getBody(), true);
+                if (isset($obj["errors"]) && $obj["errors"] == true) {
+                    $errors = true;
+                    $errors_in = array_merge($errors_in, $this->checkForErrors($obj));
+                }
             }
 
             $this->execQuery("CLOSE curs");
             $this->commit();
+            if ($onBulk !== null && $onBulk($i) === false) {
+                return ['success' => false, 'message' => 'Stopped', 'code' => 499, 'stopped' => true];
+            }
 
         } catch (Exception $e) {
             $response['success'] = false;
@@ -235,6 +247,7 @@ class Sql_to_es extends Model
         $response['errors_in'] = $errors_in;
         $response['num_of_bulks'] = $bulKCount;
         $response['message'] = "Indexed {$i} documents";
+        $response['indexed'] = $i;
 
         return $response;
     }
