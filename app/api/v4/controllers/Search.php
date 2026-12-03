@@ -18,6 +18,7 @@ use app\inc\Connection;
 use app\inc\Input;
 use app\inc\Route2;
 use app\inc\snapshot\SnapshotAuthorizer;
+use app\models\SearchJob;
 use app\opensearch\Client;
 use app\opensearch\IndexBuilder;
 use app\opensearch\OpenSearchException;
@@ -226,13 +227,14 @@ class Search extends AbstractApi
     /**
      * @throws GC2Exception
      */
-    #[OA\Put(path: '/api/v4/schemas/{schema}/tables/{table}/search', operationId: 'buildSearchIndex', description: "(Re)build the OpenSearch index from the table/view: drops any existing index, creates it with the database's analysis settings (see /api/v4/search/settings) and a mapping derived from the columns, with per-column overrides (type, analyzer, search_analyzer, ...) taken from the relation's 'elasticsearch' metadata (PATCH /api/v4/meta), bulk indexes all rows and refreshes the index so it is searchable immediately. A large relation takes minutes; the build runs to the end even if the client stops waiting. A build that fails leaves no index. The relation must have a primary key. No request body. Database owner only.", tags: ['Search'])]
+    #[OA\Put(path: '/api/v4/schemas/{schema}/tables/{table}/search', operationId: 'buildSearchIndex', description: "(Re)build the OpenSearch index from the table/view: drops any existing index, creates it with the database's analysis settings (see /api/v4/search/settings) and a mapping derived from the columns, with per-column overrides (type, analyzer, search_analyzer, ...) taken from the relation's 'elasticsearch' metadata (PATCH /api/v4/meta), bulk indexes all rows and refreshes the index so it is searchable immediately. A large relation takes minutes; the build runs to the end even if the client stops waiting. A build that fails leaves no index. For a large relation queue a job with POST /api/v4/search/jobs instead: it builds beside the live index and searches keep answering meanwhile. The relation must have a primary key. No request body. Database owner only.", tags: ['Search'])]
     #[OA\Parameter(name: 'schema', description: 'Schema name', in: 'path', required: true, schema: new OA\Schema(type: 'string'), example: 'my_schema')]
     #[OA\Parameter(name: 'table', description: 'Table or view name', in: 'path', required: true, schema: new OA\Schema(type: 'string'), example: 'my_table')]
     #[OA\Response(response: 200, description: 'Index built', content: new OA\JsonContent(ref: "#/components/schemas/SearchIndexBuildResult"))]
     #[OA\Response(response: 400, description: 'The relation has no primary key, or OpenSearch rejected the index (INDEX_BUILD_ERROR)')]
     #[OA\Response(response: 403, description: 'Caller is not the database owner (NOT_OWNER)')]
     #[OA\Response(response: 404, description: 'Relation not found')]
+    #[OA\Response(response: 409, description: 'A search index job for the relation is queued or running (JOB_ACTIVE)')]
     public function put_index(): Response
     {
         $this->assertOwner();
@@ -243,6 +245,11 @@ class Search extends AbstractApi
         ignore_user_abort(true);
         $db = $this->route->jwt['data']['database'];
         $index = $this->indexName();
+        // A queued or running job builds the same index beside this one and will switch
+        // the search name to its own result; building here as well would race it.
+        if (new SearchJob(connection: $this->connection)->hasActive($this->schemaName, $this->tableName)) {
+            throw new GC2Exception("A search index job for $this->schemaName.$this->tableName is queued or running. Wait for it, or cancel it with DELETE /api/v4/search/jobs/{uuid}.", 409, null, "JOB_ACTIVE");
+        }
         $client = new Client();
 
         // An index that stops half way answers searches with part of the rows and nothing
