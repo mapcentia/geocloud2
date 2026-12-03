@@ -500,6 +500,34 @@ SQL;
         }
         $sqls[] = "CREATE INDEX IF NOT EXISTS seed_jobs_status_created_idx ON settings.seed_jobs (status, created)";
 
+        // Search index jobs (docs/superpowers/specs/2026-12-03-search-index-jobs-design.md):
+        // a build of a relation's search index is a row a worker claims. build_index is
+        // the index being built beside the live one; indexed is rows sent so far.
+        $sqls[] = "CREATE TABLE IF NOT EXISTS settings.search_jobs
+                    (
+                      uuid             UUID                      NOT NULL  DEFAULT uuid_generate_v4()  PRIMARY KEY,
+                      schema_name      TEXT                      NOT NULL,
+                      relation_name    TEXT                      NOT NULL,
+                      status           CHARACTER VARYING(32)     NOT NULL  DEFAULT 'pending',
+                      build_index      TEXT,
+                      indexed          BIGINT                    NOT NULL  DEFAULT 0,
+                      errors           BOOLEAN                   NOT NULL  DEFAULT FALSE,
+                      errors_in        JSONB,
+                      error            TEXT,
+                      username         CHARACTER VARYING(255),
+                      host             TEXT,
+                      created          TIMESTAMP WITH TIME ZONE  NOT NULL  DEFAULT now(),
+                      started          TIMESTAMP WITH TIME ZONE,
+                      finished         TIMESTAMP WITH TIME ZONE,
+                      heartbeat        TIMESTAMP WITH TIME ZONE,
+                      cancel_requested TIMESTAMP WITH TIME ZONE,
+                      CHECK (status IN ('pending', 'running', 'succeeded', 'failed', 'cancelled'))
+                    )";
+        // One build of a relation at a time: a second job while one is queued or running
+        // is refused (409 JOB_ACTIVE) by this index.
+        $sqls[] = "CREATE UNIQUE INDEX IF NOT EXISTS search_jobs_active_idx ON settings.search_jobs (schema_name, relation_name) WHERE status IN ('pending', 'running')";
+        $sqls[] = "CREATE INDEX IF NOT EXISTS search_jobs_status_created_idx ON settings.search_jobs (status, created)";
+
         // Per-schema tile settings for the merged <schema> tileset
         // (docs/superpowers/specs/2026-10-01-schema-tile-settings-design.md).
         // The row deliberately outlives its schema: dropping and recreating a
