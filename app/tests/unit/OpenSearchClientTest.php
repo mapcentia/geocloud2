@@ -72,6 +72,14 @@ class OpenSearchClientTest extends \Codeception\Test\Unit
         $this->assertSame([], $c->aliasTargets('db_s_t'));
     }
 
+    /** "Not an alias" is a 404. Anything else is "cannot say", and callers must not take it for a no. */
+    public function testAliasTargetsThrowsWhenTheHostCannotSay(): void
+    {
+        $c = $this->clientWith([new Response(503, [], '{"error":{"reason":"cluster unavailable"}}')]);
+        $this->expectException(OpenSearchException::class);
+        $c->aliasTargets('db_s_t');
+    }
+
     public function testDeleteIndexDeletesTargetsWhenNameIsAlias(): void
     {
         $c = $this->clientWith([

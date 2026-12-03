@@ -39,7 +39,14 @@ final class SearchIndexWorker
     )
     {
         $this->builder = $builder ?? new IndexBuilder($connection, $client);
-        $this->jobs = $jobs ?? new SearchJob(connection: $connection);
+        // A session of its own: see SearchJob::__construct().
+        $this->jobs = $jobs ?? new SearchJob(connection: $connection, ownSession: true);
+    }
+
+    /** Releases the worker's own database session. Call when done with the database. */
+    public function close(): void
+    {
+        $this->jobs->close();
     }
 
     /**
@@ -51,11 +58,17 @@ final class SearchIndexWorker
     {
         $summary = ['processed' => 0, 'succeeded' => 0, 'failed' => 0, 'cancelled' => 0];
         for ($n = 0; $n < $limit; $n++) {
-            $job = $this->jobs->claimOne(SearchJob::currentHost(), fn(array $row) => AliasSwitch::buildIndexName(
-                AliasSwitch::searchName($this->database, $row['schema_name'], $row['relation_name']),
-                time(),
-                fn(string $name) => $this->client->indexExists($name),
-            ));
+            $job = $this->jobs->claimOne(SearchJob::currentHost(), function (array $row): string {
+                $searchName = AliasSwitch::searchName($this->database, $row['schema_name'], $row['relation_name']);
+                try {
+                    return AliasSwitch::buildIndexName($searchName, time(), fn(string $name) => $this->client->indexExists($name));
+                } catch (Throwable) {
+                    // The search host does not answer. Claim anyway: the build then fails on
+                    // the same host and the job says why, where an unclaimed job would sit
+                    // pending with no reason given.
+                    return AliasSwitch::buildIndexName($searchName, time(), fn() => false);
+                }
+            });
             if ($job === null) {
                 break;
             }

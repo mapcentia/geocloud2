@@ -61,13 +61,21 @@ class Client
      * The concrete indices an alias points at. Empty when the name is not an alias,
      * whether it is an index of its own or nothing at all.
      *
+     * Only a 404 means "not an alias". Any other failure means the host cannot say, and
+     * is thrown: a caller that took it for a no would add a second index to the name, or
+     * drop an index that is live.
+     *
      * @return list<string>
+     * @throws OpenSearchException
      */
     public function aliasTargets(string $name): array
     {
         $res = $this->http->get("$this->host/_alias/$name");
-        if ($res->getStatusCode() !== 200) {
+        if ($res->getStatusCode() === 404) {
             return [];
+        }
+        if ($res->getStatusCode() !== 200) {
+            $this->decodeOrThrow($res, "Could not look up alias '$name'");
         }
         $body = json_decode((string)$res->getBody(), true);
         return is_array($body) ? array_map('strval', array_keys($body)) : [];

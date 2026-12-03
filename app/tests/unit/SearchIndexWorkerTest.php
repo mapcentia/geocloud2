@@ -322,6 +322,103 @@ class SearchIndexWorkerTest extends Unit
         $this->assertNotContains("DELETE /{$name}__b9", $this->requests);
     }
 
+    /** A session of the test's own, to see what other sessions (the API) see. */
+    private function otherSession(): PDO
+    {
+        $c = new Connection(database: 'mydb');
+        return new PDO("pgsql:dbname=$c->database;host=$c->host;port=$c->port", $c->user, $c->password,
+            [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    }
+
+    /**
+     * The real builder reads the relation through a cursor, inside a transaction on the
+     * database's shared session, for as long as the build runs. The job's own bookkeeping
+     * must not ride on that transaction: progress has to be visible to the API while the
+     * build runs, and a cancel request must not wait for the build to end.
+     */
+    public function testProgressAndCancelWorkWhileTheBuilderHoldsATransaction(): void
+    {
+        $jobs = $this->jobs();
+        $uuid = $this->queue($jobs);
+        $other = $this->otherSession();
+        $seen = null;
+        $cancelStopsBuild = null;
+        $reader = new \app\inc\Model(connection: new Connection(database: 'mydb'));
+        $builder = $this->builder(function ($target, $onBulk) use ($uuid, $other, $reader, &$seen, &$cancelStopsBuild) {
+            $reader->begin();   // as Sql_to_es::runSql() does for its cursor
+            try {
+                $onBulk(500);
+                $seen = $other->query("SELECT indexed, status FROM settings.search_jobs WHERE uuid = '$uuid'")->fetch(PDO::FETCH_ASSOC);
+                // The API's cancel, from its own session. With the row locked by the build's
+                // transaction this would wait for the build; give up quickly instead of hanging.
+                $other->exec("SET lock_timeout = '2s'");
+                $other->exec("UPDATE settings.search_jobs SET cancel_requested = now() WHERE uuid = '$uuid'");
+                $cancelStopsBuild = $onBulk(1000) === false;
+            } finally {
+                $reader->rollback();
+            }
+            throw new IndexBuildStopped('stopped');
+        });
+
+        new SearchIndexWorker(new Connection(database: 'mydb'), 'mydb', $this->client(), $builder)->processPending(1);
+
+        $this->assertSame(500, (int)$seen['indexed'], 'progress is visible to other sessions during the build');
+        $this->assertTrue($cancelStopsBuild, 'a cancel from another session stops the build at the next bulk');
+        $this->assertSame('cancelled', $jobs->get($uuid)['status']);
+    }
+
+    /** A bulk request that fails leaves the build's transaction open; the failure must be recorded all the same. */
+    public function testFailureIsRecordedWhenTheBuilderLeavesItsTransactionOpen(): void
+    {
+        $jobs = $this->jobs();
+        $uuid = $this->queue($jobs);
+        $reader = new \app\inc\Model(connection: new Connection(database: 'mydb'));
+        $builder = $this->builder(function () use ($reader) {
+            $reader->begin();
+            throw new GC2Exception('Bulk indexing failed: Connection refused', 400, null, 'INDEX_BUILD_ERROR');
+        });
+
+        new SearchIndexWorker(new Connection(database: 'mydb'), 'mydb', $this->client(), $builder)->processPending(1);
+
+        $row = $this->otherSession()->query("SELECT status, error FROM settings.search_jobs WHERE uuid = '$uuid'")->fetch(PDO::FETCH_ASSOC);
+        $reader->rollback();
+        $this->assertSame('failed', $row['status'], 'the outcome is committed, not left in the build\'s open transaction');
+        $this->assertStringContainsString('Connection refused', $row['error']);
+    }
+
+    /** The search host is down when the worker claims: the job must not sit pending for ever with no reason given. */
+    public function testSearchHostDownAtClaimEndsFailedWithTheReason(): void
+    {
+        $jobs = $this->jobs();
+        $uuid = $this->queue($jobs);
+        $down = new ConnectException('Could not resolve host: os', new \GuzzleHttp\Psr7\Request('HEAD', 'http://os:9200/x'));
+        $builder = $this->builder(fn() => throw new GC2Exception('Bulk indexing failed: Could not resolve host: os', 400, null, 'INDEX_BUILD_ERROR'));
+        $client = new Client('http://os:9200', new GuzzleClient([
+            'handler' => HandlerStack::create(fn() => Create::rejectionFor($down)), 'http_errors' => false,
+        ]));
+
+        new SearchIndexWorker(new Connection(database: 'mydb'), 'mydb', $client, $builder, $jobs)->processPending(1);
+
+        $row = $jobs->get($uuid);
+        $this->assertSame('failed', $row['status']);
+        $this->assertStringContainsString('Could not resolve host', $row['error']);
+    }
+
+    /** When the search host cannot say what the name points at, nothing is switched and nothing live is dropped. */
+    public function testAliasLookupErrorFailsTheJobWithoutSwitching(): void
+    {
+        $jobs = $this->jobs();
+        $uuid = $this->queue($jobs);
+        $name = $this->searchName();
+        $this->routes["GET /_alias/$name"] = new Response(503, [], '{"error":{"reason":"cluster unavailable"}}');
+        $builder = $this->builder(fn() => ['indexed' => 1, 'errors' => false, 'errors_in' => [], 'message' => null]);
+
+        $this->worker($jobs, $builder)->processPending(1);
+
+        $this->assertSame('failed', $jobs->get($uuid)['status']);
+        $this->assertNotContains('POST /_aliases', $this->requests, 'no switch on a guess');
+    }
+
     /** The script's signal handler: a job in hand when the worker is told to stop ends failed. */
     public function testAbandonCurrentFailsTheJobInHand(): void
     {

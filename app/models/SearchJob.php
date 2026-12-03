@@ -8,7 +8,9 @@
 namespace app\models;
 
 use app\exceptions\GC2Exception;
+use app\inc\Connection;
 use app\inc\Model;
+use Override;
 use app\opensearch\AliasSwitch;
 use PDOException;
 
@@ -28,6 +30,38 @@ final class SearchJob extends Model
 
     private const array STATUSES = ['pending', 'running', 'succeeded', 'failed', 'cancelled'];
     private const int MAX_ERRORS_IN = 100;
+
+    /**
+     * @param bool $ownSession give this model a database session of its own. The worker
+     *        needs that: the build reads the relation through a cursor, inside a
+     *        transaction on the database's shared session, for as long as it runs. Job
+     *        bookkeeping on that session would stay uncommitted until the build ends, so
+     *        the API would see no progress, a cancel would wait on the row lock, and the
+     *        outcome of a build that died with its transaction open would never be written.
+     *        Call close() when done; Model::disconnect() does not know this session.
+     */
+    public function __construct(?Connection $connection = null, private readonly bool $ownSession = false)
+    {
+        parent::__construct(connection: $connection);
+    }
+
+    /**
+     * Model caches one PDO per connection string. A session of its own is a cache entry
+     * of its own: the extra parameter is valid libpq and only names the session.
+     */
+    #[Override]
+    public function connectString(): string
+    {
+        return parent::connectString() . ($this->ownSession ? " application_name=gc2_search_jobs" : "");
+    }
+
+    /** Releases a session of its own. */
+    public function close(): void
+    {
+        if ($this->ownSession) {
+            $this->unsetPdoConnection();
+        }
+    }
 
     /**
      * Queues one job per relation, all or none.

@@ -27,6 +27,9 @@ class Sql_to_es extends Model
      */
     private $srs;
 
+    /** Rejected documents kept for the caller; a relation where every row is rejected must not fill memory. */
+    private const int MAX_ERRORS_IN = 1000;
+
     /**
      * Sql_to_es constructor.
      * @param string $srs
@@ -200,7 +203,7 @@ class Sql_to_es extends Model
 
                     if (isset($obj["errors"]) && $obj["errors"] == true) {
                         $errors = true;
-                        $errors_in = array_merge($errors_in, $this->checkForErrors($obj));
+                        $errors_in = array_slice(array_merge($errors_in, $this->checkForErrors($obj)), 0, self::MAX_ERRORS_IN);
                     }
                     $json = "";
                     $bulKCount++;
@@ -220,7 +223,7 @@ class Sql_to_es extends Model
                 $obj = json_decode($esResponse->getBody(), true);
                 if (isset($obj["errors"]) && $obj["errors"] == true) {
                     $errors = true;
-                    $errors_in = array_merge($errors_in, $this->checkForErrors($obj));
+                    $errors_in = array_slice(array_merge($errors_in, $this->checkForErrors($obj)), 0, self::MAX_ERRORS_IN);
                 }
             }
 
@@ -231,6 +234,9 @@ class Sql_to_es extends Model
             }
 
         } catch (Exception $e) {
+            // Close the cursor's transaction: left open it would hold on to everything a
+            // later statement on this session does.
+            $this->rollback();
             $response['success'] = false;
             $response['message'] = $e->getMessage();
             $response['code'] = 410;
@@ -239,7 +245,13 @@ class Sql_to_es extends Model
 
 
         if ($errors) {
-            \app\inc\Session::createLogEs($errors_in);
+            // The session log is a convenience of the GUI. It must not decide whether a
+            // finished build counts as done (it throws on an entry without "caused_by",
+            // and there is no session at all in a CLI worker).
+            try {
+                \app\inc\Session::createLogEs($errors_in);
+            } catch (\Throwable) {
+            }
         }
 
         $response['success'] = true;

@@ -76,12 +76,13 @@ foreach ($dbs as $db) {
             }
         }
     } catch (Throwable $e) {
-        // A database without settings.search_jobs (not migrated yet) or a transient
-        // error is skipped; the next tick tries again.
-        if ($only) {
+        // The next tick tries again. A database that has not been migrated to the queue
+        // yet is not worth a line every minute; anything else is.
+        if ($only || !str_contains($e->getMessage(), 'search_jobs')) {
             echo "SEARCH WORKER $db: {$e->getMessage()}\n";
         }
     } finally {
+        $worker?->close();
         $worker = null;
         // Release this database's PDO connection; the loop visits every database.
         Model::disconnect($connection);

@@ -102,6 +102,9 @@ class Elasticsearch extends Model
                 $response['json'] = '{"acknowledged":true}';
             } catch (\app\opensearch\OpenSearchException $e) {
                 $response['json'] = json_encode($e->getBody() ?? ['error' => $e->getMessage(), 'status' => $e->getStatus()]);
+            } catch (\Throwable $e) {
+                // An unreachable host: answer as the curl call this replaced did, without throwing
+                $response['json'] = false;
             }
             return $response;
         }
