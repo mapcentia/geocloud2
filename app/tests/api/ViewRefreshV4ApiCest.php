@@ -243,9 +243,10 @@ class ViewRefreshV4ApiCest
             $I->sendPOST(self::BASE, json_encode($body));
             $I->seeResponseCodeIs(HttpCode::BAD_REQUEST);
         }
+        // A name is looked up, bound and quoted, never built into SQL: an odd one is just not there
         $I->sendPOST(self::BASE, json_encode($this->item('a"b')));
-        $I->seeResponseCodeIs(HttpCode::BAD_REQUEST);
-        $I->seeResponseContainsJson(['errorCode' => 'INVALID_NAME']);
+        $I->seeResponseCodeIs(HttpCode::NOT_FOUND);
+        $I->seeResponseContainsJson(['errorCode' => 'VIEW_NOT_FOUND']);
     }
 
     public function shouldCancelAPendingJob(ApiTester $I)
@@ -318,6 +319,25 @@ class ViewRefreshV4ApiCest
         $I->assertSame(['m_two', 'm_two'], array_column(json_decode($I->grabResponse(), true), 'view'));
         $I->sendGET(self::BASE . '?status[]=pending');
         $I->seeResponseCodeIs(HttpCode::BAD_REQUEST);
+    }
+
+    // The name rule is for views created here. One made with SQL under another name is
+    // still a materialized view, and can be read and refreshed.
+    public function aViewWithANameThisApiWouldNotGiveCanBeRefreshed(ApiTester $I)
+    {
+        $this->owner($I);
+        // Straight in the database: no API creates a view under such a name
+        $connection = new \app\inc\Connection(database: $this->userId);
+        $model = new \app\inc\Model(connection: $connection);
+        $model->execute($model->prepare("CREATE MATERIALIZED VIEW \"{$this->schemaName}\".\"m-Dash 1\" AS SELECT gid FROM {$this->src()} WITH NO DATA"));
+        \app\inc\Model::disconnect($connection);
+        $I->sendGET('/api/v4/schemas/' . $this->schemaName . '/views/' . rawurlencode('m-Dash 1'));
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $I->assertFalse(json_decode($I->grabResponse(), true)['populated']);
+        $I->sendPOST(self::BASE, json_encode($this->item('m-Dash 1')));
+        $I->seeResponseCodeIs(HttpCode::ACCEPTED);
+        $job = $this->runUntilEnded($I, json_decode($I->grabResponse(), true)['uuid']);
+        $I->assertSame('succeeded', $job['status']);
     }
 
     public function patchAndPutAreNotAllowed(ApiTester $I)

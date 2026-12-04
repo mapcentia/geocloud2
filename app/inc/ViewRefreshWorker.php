@@ -80,13 +80,29 @@ class ViewRefreshWorker
             }
             $socket = pg_socket($pg);
             $beat = time();
+            $state = null;
+            $message = null;
             while (true) {
                 $read = [$socket];
                 $write = $except = null;
                 // An interrupted wait (a signal) answers false: the same as no data
                 @stream_select($read, $write, $except, 1);
-                if (!pg_consume_input($pg) || !pg_connection_busy($pg)) {
+                if (!pg_consume_input($pg)) {
                     break;
+                }
+                // The query string holds two statements, so two results, and the first
+                // (the SET) arrives early when PostgreSQL has a notice to send. The run
+                // is over when there are no more results, not when one is ready.
+                while (!pg_connection_busy($pg)) {
+                    $result = pg_get_result($pg);
+                    if ($result === false) {
+                        break 2;
+                    }
+                    $code = pg_result_error_field($result, PGSQL_DIAG_SQLSTATE);
+                    if ($state === null && $code) {
+                        $state = $code;
+                        $message = pg_result_error_field($result, PGSQL_DIAG_MESSAGE_PRIMARY) ?: pg_result_error($result);
+                    }
                 }
                 if (time() - $beat >= $this->heartbeatSeconds) {
                     $beat = time();
@@ -97,15 +113,6 @@ class ViewRefreshWorker
                     if ($lost || $cancel) {
                         $this->cancelQuery();
                     }
-                }
-            }
-            $state = null;
-            $message = null;
-            while ($result = pg_get_result($pg)) {
-                $code = pg_result_error_field($result, PGSQL_DIAG_SQLSTATE);
-                if ($state === null && $code) {
-                    $state = $code;
-                    $message = pg_result_error_field($result, PGSQL_DIAG_MESSAGE_PRIMARY) ?: pg_result_error($result);
                 }
             }
             if ($state === null && pg_connection_status($pg) !== PGSQL_CONNECTION_OK) {
@@ -189,19 +196,19 @@ class ViewRefreshWorker
     }
 
     /**
-     * Asks PostgreSQL to stop the query in flight, once. Through the job session and
-     * pg_cancel_backend(), not pg_cancel_query(): that one also reads and throws away
-     * the results, and with them whether the refresh was stopped or had just finished.
+     * Asks PostgreSQL to stop the query in flight, once. Through the job session, and by
+     * the refresh connection's name as the reaper does: pg_cancel_query() also reads and
+     * throws away the results, and with them whether the refresh was stopped or had just
+     * finished; and the backend pid the client knows is not the server's behind a pooler.
      */
     private function cancelQuery(): void
     {
-        if ($this->pg === null || $this->cancelSent) {
+        if ($this->pg === null || $this->current === null || $this->cancelSent) {
             return;
         }
         $this->cancelSent = true;
         try {
-            $res = $this->jobs->prepare("SELECT pg_cancel_backend(:pid)");
-            $this->jobs->execute($res, ['pid' => pg_get_pid($this->pg)]);
+            $this->cancelOrphan($this->current);
         } catch (Throwable) {
             $this->resultsDropped = true;
             @pg_cancel_query($this->pg);

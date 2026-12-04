@@ -105,7 +105,7 @@ class ViewRefresh extends AbstractApi
                 content: new OA\JsonContent(oneOf: [
                     new OA\Schema(ref: '#/components/schemas/ViewRefresh'),
                     new OA\Schema(type: 'array', items: new OA\Items(ref: '#/components/schemas/ViewRefresh'))])),
-            new OA\Response(response: 400, description: 'Malformed body (INPUT_VALIDATION_ERROR, INVALID_REQUEST), a name that is not an identifier (INVALID_NAME), or the relation is not a materialized view (NOT_MATERIALIZED)'),
+            new OA\Response(response: 400, description: 'Malformed body (INPUT_VALIDATION_ERROR, INVALID_REQUEST), or the relation is not a materialized view (NOT_MATERIALIZED)'),
             new OA\Response(response: 403, description: 'Caller is not the database owner (SUPER_USER_ONLY)'),
             new OA\Response(response: 404, description: 'No such relation (VIEW_NOT_FOUND)'),
             new OA\Response(response: 409, description: 'The view already has a queued or running refresh (JOB_ACTIVE)'),
@@ -118,12 +118,10 @@ class ViewRefresh extends AbstractApi
         $body = json_decode(Input::getBody(), true);
         $list = array_is_list($body) ? $body : [$body];
 
-        // Every item is checked before any is queued
+        // Every item is checked before any is queued. Names are looked up with bound
+        // values and quoted by the run, so a view made with SQL under a name this API
+        // would not give can be refreshed too.
         $ddl = new ViewDdl($this->connection);
-        foreach ($list as $item) {
-            ViewDdl::assertName($item['schema']);
-            ViewDdl::assertName($item['view']);
-        }
         foreach ($list as $item) {
             $kind = $ddl->kind($item['schema'], $item['view']);
             if ($kind === null) {

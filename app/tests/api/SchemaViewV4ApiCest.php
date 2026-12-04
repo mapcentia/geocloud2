@@ -215,6 +215,17 @@ class SchemaViewV4ApiCest
         $I->assertFalse($this->view($I, 'v_comment')['populated']);
     }
 
+    // A NUL byte ends the statement for PostgreSQL's client library; WITH NO DATA would be cut off
+    public function aNulByteInADefinitionIsRefused(ApiTester $I)
+    {
+        $this->owner($I);
+        $I->sendPOST($this->views(), json_encode(['name' => 'v_nul', 'definition' => "SELECT gid FROM {$this->src()}\0", 'materialized' => true]));
+        $I->seeResponseCodeIs(HttpCode::BAD_REQUEST);
+        $I->seeResponseContainsJson(['errorCode' => 'INVALID_DEFINITION']);
+        $I->sendGET($this->views('v_nul'));
+        $I->seeResponseCodeIs(HttpCode::NOT_FOUND);
+    }
+
     public function aJsonbQuestionMarkOperatorWorks(ApiTester $I)
     {
         $this->owner($I);

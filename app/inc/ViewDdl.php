@@ -135,9 +135,18 @@ final class ViewDdl
         return '"' . str_replace('"', '""', $schema) . '"."' . str_replace('"', '""', $name) . '"';
     }
 
-    /** The definition without surrounding whitespace and without one trailing semicolon. */
+    /**
+     * The definition without surrounding whitespace and without one trailing semicolon.
+     *
+     * @throws GC2Exception 400 INVALID_DEFINITION
+     */
     private static function trim(string $definition): string
     {
+        // libpq ends a statement at a NUL byte: whatever is appended after the definition
+        // (WITH NO DATA) would be cut off without an error.
+        if (str_contains($definition, "\0")) {
+            throw new GC2Exception('The definition contains a NUL byte', 400, null, 'INVALID_DEFINITION');
+        }
         $definition = trim($definition);
         return str_ends_with($definition, ';') ? rtrim(substr($definition, 0, -1)) : $definition;
     }

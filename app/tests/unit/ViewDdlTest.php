@@ -193,4 +193,20 @@ class ViewDdlTest extends Unit
         $this->ddl->create('public', [['name' => $a, 'definition' => 'SELECT 1 AS a', 'materialized' => false]]);
         $this->assertSame('v', $this->ddl->kind('public', $a));
     }
+
+    /** libpq cuts a statement at a NUL byte: the WITH NO DATA behind it would be lost. */
+    public function testADefinitionWithANulByteIsRefused(): void
+    {
+        foreach ([true, false] as $materialized) {
+            try {
+                ViewDdl::createSql('public', 'v', "SELECT 1 AS a\0", $materialized);
+                $this->fail('expected INVALID_DEFINITION');
+            } catch (\app\exceptions\GC2Exception $e) {
+                $this->assertSame(400, $e->getCode());
+                $this->assertSame('INVALID_DEFINITION', $e->getErrorCode());
+            }
+        }
+        $this->expectException(\app\exceptions\GC2Exception::class);
+        ViewDdl::replaceSql('public', 'v', "SELECT 1 AS a\0 -- x");
+    }
 }

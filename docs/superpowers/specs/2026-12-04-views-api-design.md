@@ -369,11 +369,22 @@ Recorded during implementation (2026-12-04).
   framework. `SchemaView` lists `DELETE` and `PUT`, and `ViewRefresh` lists `PATCH` and
   `PUT`, in `AcceptableMethods` so that they reach the controller, which answers `405
   METHOD_NOT_ALLOWED` with where to go instead.
-- **Cancelling the query.** The run cancels its refresh with `pg_cancel_backend(pid)`
-  on the job session, not with `pg_cancel_query()`. PHP's `pg_cancel_query()` also reads
-  and discards the results, so the run could not tell a stopped refresh from one that
-  had just finished. `pg_cancel_query()` is the fallback when the job session fails, and
-  the refresh then counts as stopped.
+- **Cancelling the query.** The run cancels its refresh from the job session, by the
+  refresh connection's `application_name` (`pg_cancel_backend` over `pg_stat_activity`,
+  as the reaper does), not with `pg_cancel_query()`. PHP's `pg_cancel_query()` also
+  reads and discards the results, so the run could not tell a stopped refresh from one
+  that had just finished; and behind PgBouncer the pid the client knows is not the
+  server's. `pg_cancel_query()` is the fallback when the job session fails, and the
+  refresh then counts as stopped.
+- **Waiting for the refresh.** The query string gives two results (the `SET LOCAL` and
+  the `REFRESH`). PostgreSQL sends the first early when it has a notice to deliver, so
+  the run waits until there are no more results, not until one is ready.
+- **Name rule.** `INVALID_NAME` applies to the name a view is created under. Names in
+  the path of `GET`/`PATCH …/views/{view}` and in a refresh request are only looked up
+  (bound and quoted), so a view made with SQL under another kind of name can be read and
+  refreshed; an unknown one is `404 VIEW_NOT_FOUND`.
+- **NUL byte.** A definition containing a NUL byte is `400 INVALID_DEFINITION`: libpq
+  ends the statement there, which would drop `WITH NO DATA`.
 - **Relation check.** `Database::doesRelationExist()` now takes SQLSTATE `55000` (a
   materialized view that has not been populated) as existing. Without it the Table and
   layer APIs answered `404` for a new materialized view, and it could not be dropped or

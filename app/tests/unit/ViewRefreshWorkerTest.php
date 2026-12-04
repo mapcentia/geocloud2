@@ -138,6 +138,27 @@ class ViewRefreshWorkerTest extends Unit
         $this->assertFalse($this->populated($view), 'a cancelled refresh leaves the view as it was');
     }
 
+    /**
+     * PostgreSQL sends a notice as it is raised, and with it the result of the SET that
+     * precedes the REFRESH. The run must keep waiting, heartbeating and listening: it
+     * is not over until the last result is in.
+     */
+    public function testANoticeDuringTheRefreshDoesNotEndTheWait(): void
+    {
+        $view = $this->views[] = 'vrj_test_' . uniqid();
+        // ST_IsValid() raises a NOTICE for a self-intersecting polygon
+        $this->other->exec("CREATE MATERIALIZED VIEW public.\"$view\" AS SELECT g, ST_IsValid('POLYGON((0 0,1 1,1 0,0 1,0 0))'::geometry) AS v, pg_sleep(1)::text AS s FROM generate_series(1, 30) g WITH NO DATA");
+        $uuid = $this->runningJob($view);
+        $this->later(2, "UPDATE settings.view_refresh_jobs SET cancel_requested = now() WHERE uuid = '$uuid'");
+
+        $start = microtime(true);
+        $status = $this->worker()->run($uuid);
+
+        $this->assertSame('cancelled', $status);
+        $this->assertLessThan(15, microtime(true) - $start, 'the cancel was heard while the refresh ran');
+        $this->assertFalse($this->populated($view));
+    }
+
     public function testAnUnpopulatedViewCannotBeRefreshedConcurrently(): void
     {
         $view = $this->slowView(1, 0);

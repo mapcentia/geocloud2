@@ -222,7 +222,7 @@ class SchemaView extends AbstractApi
     }
 
     /**
-     * The view names of the path, each checked for shape, or null when there are none.
+     * The view names of the path, or null when there are none.
      *
      * @return list<string>|null
      * @throws GC2Exception
@@ -233,11 +233,9 @@ class SchemaView extends AbstractApi
         if ($view === '') {
             return null;
         }
-        $names = array_map('trim', explode(',', $view));
-        foreach ($names as $name) {
-            ViewDdl::assertName($name);
-        }
-        return $names;
+        // Not held to the name rule of create: the names are looked up with bound values,
+        // and a view made with SQL under another kind of name is still a view.
+        return array_values(array_filter(array_map('trim', explode(',', $view)), fn($name) => $name !== ''));
     }
 
     #[Override]
