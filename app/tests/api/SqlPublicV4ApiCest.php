@@ -11,8 +11,8 @@ use Codeception\Util\HttpCode;
  * POST /api/v4/sql/database/{database} (app/api/v4/controllers/SqlPublic.php): SQL without a
  * token.
  *
- * The caller is anonymous: it reads what is open to all (authentication "Write") and nothing
- * else, and it writes nothing. A default user in the database plays no part; the route used
+ * The caller is anonymous and the relation's authentication level decides: "None" is read
+ * and written, "Write" is read only, "Read/write" neither. A default user in the database plays no part; the route used
  * to need one and ran as it.
  */
 class SqlPublicV4ApiCest
@@ -65,7 +65,7 @@ class SqlPublicV4ApiCest
         $I->stopFollowingRedirects();
         $I->sendPOST('/api/v4/schemas', json_encode(['name' => $this->schemaName]));
         $I->seeResponseCodeIs(HttpCode::CREATED);
-        foreach (['open', 'secret'] as $table) {
+        foreach (['open', 'secret', 'free'] as $table) {
             $I->sendPOST('/api/v4/schemas/' . $this->schemaName . '/tables', json_encode([
                 'name' => $table,
                 'columns' => [
@@ -86,6 +86,7 @@ class SqlPublicV4ApiCest
         }
         $I->sendPATCH('/api/v4/meta', json_encode(['relations' => [
             $this->schemaName . '.secret' => ['authentication' => 'Read/write'],
+            $this->schemaName . '.free' => ['authentication' => 'None'],
         ]]));
         $I->seeResponseCodeIs(HttpCode::SEE_OTHER);
     }
@@ -114,7 +115,7 @@ class SqlPublicV4ApiCest
         $I->seeResponseCodeIs(HttpCode::FORBIDDEN);
     }
 
-    public function shouldNotWrite(ApiTester $I)
+    public function shouldNotWriteToARelationOpenForReadingOnly(ApiTester $I)
     {
         foreach ([
                      "INSERT INTO $this->schemaName.open (name) VALUES ('anonymous')",
@@ -126,6 +127,22 @@ class SqlPublicV4ApiCest
         }
         $this->anonymousSql($I, "SELECT name FROM $this->schemaName.open");
         $I->assertSame([['name' => 'open row']], json_decode($I->grabResponse(), true)['data'], 'nothing was written');
+    }
+
+    // "None" means no credentials for reading or writing, here as in anonymous WFS-T
+    public function shouldWriteToARelationWithoutAuthentication(ApiTester $I)
+    {
+        $this->anonymousSql($I, "INSERT INTO $this->schemaName.free (name) VALUES ('anonymous')");
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $this->anonymousSql($I, "UPDATE $this->schemaName.free SET name = 'anonymous 2' WHERE name = 'anonymous'");
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $this->anonymousSql($I, "SELECT name FROM $this->schemaName.free ORDER BY gid");
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $I->assertSame([['name' => 'free row'], ['name' => 'anonymous 2']], json_decode($I->grabResponse(), true)['data']);
+        $this->anonymousSql($I, "DELETE FROM $this->schemaName.free WHERE name = 'anonymous 2'");
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $this->anonymousSql($I, "SELECT name FROM $this->schemaName.free");
+        $I->assertSame([['name' => 'free row']], json_decode($I->grabResponse(), true)['data']);
     }
 
     // The route used to run as the database's default user. It does not any more: what the

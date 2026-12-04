@@ -190,8 +190,9 @@ class Sql extends AbstractApi
     }
 
     /**
-     * Run the statements of this request without any identity: what is open to all may be
-     * read, nothing may be written. Without this the route's JWT decides, and a JWT without
+     * Run the statements of this request without any identity: the relation's authentication
+     * level decides, so "None" may be read and written, "Write" read only and "Read/write"
+     * neither. Without this the route's JWT decides, and a JWT without
      * a sub-user is the database owner.
      */
     public function asAnonymous(): static

@@ -45,11 +45,11 @@ class SqlPublic extends AbstractApi
     /**
      * @throws GC2Exception
      */
-    #[OA\Post(path: '/api/v4/sql/database/{database}', operationId: 'postSqlNoToken', description: "Run SQL statements without a token. The statements run anonymously: relations open to all (authentication `Write`) can be read, and nothing can be written.", tags: ['Sql'])]
+    #[OA\Post(path: '/api/v4/sql/database/{database}', operationId: 'postSqlNoToken', description: "Run SQL statements without a token. The statements run anonymously and follow the relation's authentication level: `None` can be read and written, `Write` can be read only, and `Read/write` needs credentials.", tags: ['Sql'])]
     #[OA\Parameter(name: 'database', description: 'Database name to use.', in: 'path', required: false, schema: new OA\Schema(type: 'string'), example: 'mydb')]
     #[OA\RequestBody(description: 'SQL statement(s) to run.', required: true, content: new OA\JsonContent(ref: "#/components/schemas/SqlRequest"))]
     #[OA\Response(response: 200, description: 'Ok', content: new OA\MediaType('application/json'))]
-    #[OA\Response(response: 403, description: 'The statement reads a relation that needs credentials, or writes.')]
+    #[OA\Response(response: 403, description: 'The statement reads a relation with authentication `Read/write`, or writes to one that is not `None`.')]
     #[OA\Response(response: 404, description: 'The database does not exist (DATABASE_NOT_FOUND)')]
     #[OA\Response(response: 500, description: 'Internal error. Most likely an SQL error.')]
     #[AcceptableContentTypes(['application/json'])]
@@ -58,7 +58,8 @@ class SqlPublic extends AbstractApi
     {
         $db = $this->route->getParam('database');
         $this->connection->database = $db;
-        // The caller is anonymous: it reads what is open to all and writes nothing, as on the
+        // The caller is anonymous: the relation's authentication level decides ("None" reads and
+        // writes, "Write" reads only, "Read/write" nothing), as on the
         // other token-less routes. The JWT below only fills the fields the SQL controller
         // reads; asAnonymous() is what decides the access, and without it a JWT without a
         // sub-user would be the database owner.
