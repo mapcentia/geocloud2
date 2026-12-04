@@ -206,4 +206,38 @@ class FeatureV4ApiCest
         $I->sendDELETE($this->endpoint() . '/999999');
         $I->seeResponseCodeIs(HttpCode::NOT_FOUND);
     }
+
+    // A table in the settings schema is a table like any other, with its own primary key.
+    // settings.symbols has "id" as key; it was read as if it were the layer table, by "_key_".
+    public function shouldWriteAndReadFeaturesOfATableInTheSettingsSchema(ApiTester $I)
+    {
+        $id = 'sym' . $this->date->getTimestamp();
+        $endpoint = '/api/v4/schemas/settings/tables/symbols/features';
+        $I->haveHttpHeader('Authorization', 'Bearer ' . $this->token);
+        $I->haveHttpHeader('Content-Type', 'application/json');
+        $I->stopFollowingRedirects();
+        $I->sendPATCH('/api/v4/meta', json_encode(['relations' => ['settings.symbols' => ['authentication' => 'Read/write', 'editable' => true]]]));
+        $I->seeResponseCodeIs(HttpCode::SEE_OTHER);
+
+        $I->sendPOST($endpoint, json_encode(['type' => 'FeatureCollection', 'features' => [[
+            'type' => 'Feature',
+            'properties' => ['id' => $id, 'file' => 'tree.svg', 'properties' => ['a' => 1]],
+            'geometry' => ['type' => 'Point', 'coordinates' => [9.5, 55.7]],
+        ]]]));
+        $I->seeResponseCodeIs(HttpCode::CREATED);
+
+        $I->sendGET("$endpoint/$id");
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $feature = json_decode($I->grabResponse(), true);
+        $I->assertSame($id, $feature['properties']['id']);
+        $I->assertSame('tree.svg', $feature['properties']['file']);
+
+        $I->sendPATCH("$endpoint/$id", json_encode(['type' => 'Feature', 'properties' => ['file' => 'bush.svg'], 'geometry' => null]));
+        $I->seeResponseCodeIs(HttpCode::SEE_OTHER);
+        $I->sendGET("$endpoint/$id");
+        $I->assertSame('bush.svg', json_decode($I->grabResponse(), true)['properties']['file']);
+
+        $I->sendDELETE("$endpoint/$id");
+        $I->seeResponseCodeIs(HttpCode::NO_CONTENT);
+    }
 }

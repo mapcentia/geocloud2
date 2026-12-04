@@ -66,7 +66,11 @@ class Table extends Model
         $this->schema = !empty($_schema) ? str_replace(".", "", $_schema) : null;
         $this->table = $table;
 
-        if ($this->schema != "settings") {
+        // Only the layer table and its view are described by Geometrycolums and keyed by
+        // "_key_". Any other relation in the settings schema (settings.symbols, ...) is a
+        // table like any other, with its own columns and primary key.
+        $isLayerTable = $this->schema == "settings" && in_array($this->tableWithOutSchema, ["geometry_columns_join", "geometry_columns_view"], true);
+        if (!$isLayerTable) {
             $cacheType = "relExist";
             $cacheRel = md5($this->table);
             $cacheId = $this->connection->database . "_" . $cacheRel . "_" . $cacheType;
