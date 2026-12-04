@@ -435,8 +435,10 @@ class Database extends Model
             $res = $this->prepare($sql);
             $this->execute($res);
             return true;
-        } catch (PDOException) {
-            return false;
+        } catch (PDOException $e) {
+            // A materialized view created without data is there, but cannot be selected
+            // from until its first refresh (55000: "has not been populated")
+            return $e->getCode() === '55000';
         }
     }
 }

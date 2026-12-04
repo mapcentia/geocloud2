@@ -122,6 +122,17 @@ class Table extends Model
     }
 
     /**
+     * Clears what is cached about a relation whose shape changed outside this model
+     * (a view whose definition was replaced, a relation that was just created).
+     *
+     * @throws InvalidArgumentException
+     */
+    public function clearRelationCache(string $relName): void
+    {
+        $this->clearCacheOnSchemaChanges($relName);
+    }
+
+    /**
      * @param string|null $relName
      * @return void
      * @throws InvalidArgumentException
