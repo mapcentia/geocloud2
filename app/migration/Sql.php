@@ -528,6 +528,31 @@ SQL;
         $sqls[] = "CREATE UNIQUE INDEX IF NOT EXISTS search_jobs_active_idx ON settings.search_jobs (schema_name, relation_name) WHERE status IN ('pending', 'running')";
         $sqls[] = "CREATE INDEX IF NOT EXISTS search_jobs_status_created_idx ON settings.search_jobs (status, created)";
 
+        // Refresh jobs for materialized views
+        // (docs/superpowers/specs/2026-12-04-views-api-design.md). A refresh can take
+        // hours, so it is queued here and run by app/scripts/view_refresh_worker.php.
+        $sqls[] = "CREATE TABLE IF NOT EXISTS settings.view_refresh_jobs
+                    (
+                      uuid             UUID                      NOT NULL  DEFAULT uuid_generate_v4()  PRIMARY KEY,
+                      schema_name      TEXT                      NOT NULL,
+                      relation_name    TEXT                      NOT NULL,
+                      concurrent       BOOLEAN                   NOT NULL  DEFAULT FALSE,
+                      status           CHARACTER VARYING(32)     NOT NULL  DEFAULT 'pending',
+                      error            TEXT,
+                      username         CHARACTER VARYING(255),
+                      host             TEXT,
+                      created          TIMESTAMP WITH TIME ZONE  NOT NULL  DEFAULT now(),
+                      started          TIMESTAMP WITH TIME ZONE,
+                      finished         TIMESTAMP WITH TIME ZONE,
+                      heartbeat        TIMESTAMP WITH TIME ZONE,
+                      cancel_requested TIMESTAMP WITH TIME ZONE,
+                      CHECK (status IN ('pending', 'running', 'succeeded', 'failed', 'cancelled'))
+                    )";
+        // One refresh of a view at a time: a second job while one is queued or running
+        // is refused (409 JOB_ACTIVE) by this index.
+        $sqls[] = "CREATE UNIQUE INDEX IF NOT EXISTS view_refresh_jobs_active_idx ON settings.view_refresh_jobs (schema_name, relation_name) WHERE status IN ('pending', 'running')";
+        $sqls[] = "CREATE INDEX IF NOT EXISTS view_refresh_jobs_status_created_idx ON settings.view_refresh_jobs (status, created)";
+
         // Per-schema tile settings for the merged <schema> tileset
         // (docs/superpowers/specs/2026-10-01-schema-tile-settings-design.md).
         // The row deliberately outlives its schema: dropping and recreating a
