@@ -26,7 +26,13 @@ use OpenApi\Attributes as OA;
 use Symfony\Component\Validator\Constraints as Assert;
 use Symfony\Component\Validator\Validation;
 
-
+/**
+ * Backup and restore of view definitions: /api/v4/views/backup and /api/v4/views/restore.
+ *
+ * /api/v4/views/refreshes belongs to ViewRefresh. It also matches this class's route,
+ * api/v4/views/(action), and resolves to ViewRefresh only because this class has no
+ * <verb>_refreshes method. Do not add one.
+ */
 #[OA\OpenApi(openapi: OpenApi::VERSION_3_1_0, security: [['bearerAuth' => []]])]
 #[OA\Info(version: '1.0.0', title: 'GC2 API', contact: new OA\Contact(email: 'mh@mapcentia.com'))]
 #[OA\Schema(
