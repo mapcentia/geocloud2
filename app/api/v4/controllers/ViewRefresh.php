@@ -44,9 +44,9 @@ use Symfony\Component\Validator\Constraints as Assert;
     schema: 'ViewRefresh',
     description: 'A refresh job for a materialized view.',
     properties: [
-        new OA\Property(property: 'uuid', type: 'string', format: 'uuid'),
-        new OA\Property(property: 'schema', type: 'string', example: 'my_schema'),
-        new OA\Property(property: 'view', type: 'string', example: 'my_materialized_view'),
+        new OA\Property(property: 'uuid', description: 'Id of the job.', type: 'string', format: 'uuid'),
+        new OA\Property(property: 'schema', description: 'Schema of the materialized view.', type: 'string', example: 'my_schema'),
+        new OA\Property(property: 'view', description: 'Name of the materialized view, without schema.', type: 'string', example: 'my_materialized_view'),
         new OA\Property(property: 'concurrently', description: 'Whether the view is refreshed concurrently (readers are not blocked).', type: 'boolean'),
         new OA\Property(property: 'status', type: 'string', enum: ['pending', 'running', 'succeeded', 'failed', 'cancelled']),
         new OA\Property(property: 'stale', description: 'A running job that has not been heard from for five minutes. It is failed after ten.', type: 'boolean'),
