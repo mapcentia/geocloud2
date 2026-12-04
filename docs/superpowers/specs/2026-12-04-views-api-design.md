@@ -358,6 +358,31 @@ an image rebuild; the migration must run before the endpoints work.
   ten.
 - `maxConcurrent` 1 and `maxHours` 12 as defaults, the tile seeder's values.
 
+## Deviations
+
+Recorded during implementation (2026-12-04).
+
+- **Job table column.** The flag is stored as `concurrent`. `CONCURRENTLY` is a
+  reserved word in PostgreSQL and cannot be a column name unquoted. The API field is
+  `concurrently`, as designed.
+- **405 for unsupported verbs.** An unlisted method is `406 NOT_ACCEPTABLE` in this
+  framework. `SchemaView` lists `DELETE` and `PUT`, and `ViewRefresh` lists `PATCH` and
+  `PUT`, in `AcceptableMethods` so that they reach the controller, which answers `405
+  METHOD_NOT_ALLOWED` with where to go instead.
+- **Cancelling the query.** The run cancels its refresh with `pg_cancel_backend(pid)`
+  on the job session, not with `pg_cancel_query()`. PHP's `pg_cancel_query()` also reads
+  and discards the results, so the run could not tell a stopped refresh from one that
+  had just finished. `pg_cancel_query()` is the fallback when the job session fails, and
+  the refresh then counts as stopped.
+- **Relation check.** `Database::doesRelationExist()` now takes SQLSTATE `55000` (a
+  materialized view that has not been populated) as existing. Without it the Table and
+  layer APIs answered `404` for a new materialized view, and it could not be dropped or
+  renamed before its first refresh.
+- **List filter.** An unknown `status` on `GET /api/v4/views/refreshes` is `400
+  INVALID_REQUEST`, not an empty list.
+- **Cache.** `Table::clearRelationCache()` is new and public; the view controller calls
+  it after create and replace. `clearCacheOnSchemaChanges()` stays private.
+
 ## Left to the builder
 
 - How `SchemaView` clears metadata caches after a replacement (follow
