@@ -4,7 +4,7 @@ networks:
 
 services:
   mapserver:
-    image: mapcentia/mapserver:php8.4-trixie-4
+    image: mapcentia/mapserver:php8.4-trixie-5
     privileged: true
     build:
       context: .
@@ -15,7 +15,7 @@ services:
         - PHP_VERSION=8.4
         - DEBIAN_CODENAME=trixie
   gc2:
-    image: mapcentia/gc2:php8.4-trixie-4
+    image: mapcentia/gc2:php8.4-trixie-5
     privileged: true
     build:
       context: .
@@ -266,7 +266,8 @@ services:
 #      - lime:/var/www/html
 
   elasticsearch:
-    image: elasticsearch:7.17.6
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.5.7
+    container_name: elasticsearch
     networks:
       - default
       - internal
@@ -274,6 +275,7 @@ services:
       - "9200:9200"
     environment:
       - "discovery.type=single-node"
+      - "xpack.security.enabled=false"
 
 volumes:
   lime:
