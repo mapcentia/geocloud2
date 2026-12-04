@@ -107,6 +107,15 @@ class App
             "seedBinary" => "/usr/local/bin/mapcache_seed",
         ],
 
+        // Materialized view refresh jobs (docs/superpowers/specs/2026-12-04-views-api-design.md).
+        // maxConcurrent is per node: the cost is load on PostgreSQL. A run that exceeds
+        // maxHours is stopped and its job ends failed.
+        "viewRefresher" => [
+            "maxConcurrent" => 1,
+            "maxHours" => 12,
+            "keepDays" => 30,
+        ],
+
         // MapCache config
         // In Docker use the names of the containers
         "mapCache" => [

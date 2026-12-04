@@ -416,6 +416,10 @@ RUN crontab -l 2>/dev/null | { cat; echo "* * * * * sudo -u www-data flock -n /t
 # Search index jobs: build queued search indexes beside the live one (see app/scripts/search_worker.php).
 # flock -n guards against overlapping runs when a build takes longer than a minute.
 RUN crontab -l 2>/dev/null | { cat; echo "* * * * * sudo -u www-data flock -n /tmp/search_worker.lock php -f /var/www/geocloud2/app/scripts/search_worker.php > /proc/1/fd/1 2>&1"; } | crontab
+# Materialized view refreshes: claim queued refresh jobs and spawn one view_refresh_run.php per job
+# (see app/scripts/view_refresh_worker.php). flock -o is required: without it the spawned run inherits
+# the lock and every later tick is turned away for as long as that refresh lasts.
+RUN crontab -l 2>/dev/null | { cat; echo "* * * * * sudo -u www-data flock -n -o /tmp/view_refresh_worker.lock php -f /var/www/geocloud2/app/scripts/view_refresh_worker.php > /proc/1/fd/1 2>&1"; } | crontab
 # Tile seeder: claim pending seed jobs and spawn one seed_run.php per job (see app/scripts/seed_worker.php).
 # flock -n guards against overlapping ticks when the previous tick has not returned yet.
 # -o (--close) closes the lock fd in the tick's child before it execs php, so the
