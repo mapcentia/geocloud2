@@ -74,7 +74,7 @@ final class RuleFilters
         foreach ($layers as $layer) {
             $table = self::tableOf($layer);
             $userFilter = new UserFilter($geofenceUser, 'ows', 'select', '*', $schema, $table);
-            $auth = new Geofence($userFilter)->authorize($rules);
+            $auth = new Geofence(userFilter: $userFilter, connection: $this->id->connection)->authorize($rules);
             if (isset($auth['access'])) {
                 if ($auth['access'] === 'deny') {
                     throw new ServiceException('DENY');

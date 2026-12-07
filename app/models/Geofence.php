@@ -251,7 +251,7 @@ class Geofence extends Model
         if (empty($this->userFilter->userName) || $this->userFilter->userName == '*') {
             return $str;
         }
-        $user = new UserModel($this->userFilter->userName, $this->postgisdb);
+        $user = new UserModel(userId: $this->userFilter->userName, parentDb: $this->postgisdb, connection: $this->connection);
         try {
             $userData = (array)$user->getData()['data']['properties'];
             $newArr = [];
