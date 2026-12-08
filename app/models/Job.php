@@ -11,11 +11,13 @@ namespace app\models;
 ini_set('max_execution_time', "0");
 
 use app\exceptions\GC2Exception;
+use app\inc\Connection;
 use app\inc\Model;
 use app\inc\SchedulerLock;
 use app\inc\snapshot\SnapshotFormat;
 use Cron\CronExpression;
 use InvalidArgumentException;
+use Throwable;
 
 
 /**
@@ -24,9 +26,15 @@ use InvalidArgumentException;
  */
 class Job extends Model
 {
+    public function __construct(?Connection $connection = null)
+    {
+        parent::__construct(connection: $connection);
+    }
+
     /**
      * @param string|null $db
      * @return array
+     * @throws Throwable
      */
     public function getAll(?string $db): array
     {

@@ -62,7 +62,7 @@ class SchedulerJob extends AbstractApi
     public function __construct(public readonly Route2 $route, Connection $connection)
     {
         parent::__construct($connection);
-        $this->job = new Job(new Connection(database: 'gc2scheduler'));
+        $this->job = new Job(connection: new Connection(user: $connection->user, database: 'gc2scheduler'));
         $this->db = (string)$this->route->jwt['data']['database'];
         $this->resource = 'scheduler-job';
     }
