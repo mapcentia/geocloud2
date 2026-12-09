@@ -54,7 +54,7 @@ class MapPublic extends AbstractApi
     public function get_index(): Response
     {
         $db = $this->route->getParam('database');
-        $this->connection->database = $db;
+        $this->connection = $this->connection->withDatabase($db);
         $config = Map::getConfig($this->connection, $this->route->getParam('schema'));
         return $this->getResponse([$config], single: true);
     }

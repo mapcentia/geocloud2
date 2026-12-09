@@ -304,9 +304,8 @@ class Tileseeder extends AbstractApi
         $layer = preg_replace('/\.(mvt|json)$/i', '', $relation);
         $schema = explode('.', $layer)[0];
         $auth = new Authorization(connection: $this->connection);
-        // User lives in the central user database and repoints whatever
-        // Connection it is handed ($connection->database = mapcentia), so it
-        // gets its own: $connection must still address $jwt['database'] for the
+        // User reads the central user database through a connection derived from the
+        // one it is handed; $this->connection keeps addressing $jwt['database'] for the
         // privileges lookup below, which reads settings.getColumns() there.
         $chain = new User(connection: new Connection(user: $jwt['uid'], database: $jwt['database'], schema: $schema))
             ->getFullInheritance($jwt['userGroup'] ?? [], $jwt['database']);

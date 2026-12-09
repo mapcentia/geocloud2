@@ -57,7 +57,7 @@ class KeyvaluePublic extends AbstractApi
     public function get_index(): Response
     {
         $database = (string)$this->route->getParam('database');
-        $this->connection->database = $database;
+        $this->connection = $this->connection->withDatabase($database);
         $paths = empty($_GET['paths']) || !is_string($_GET['paths']) ? null : Keyvalue::parsePaths($_GET['paths']);
         try {
             $row = new KeyvalueModel($this->connection)->getPublic((string)$this->route->getParam('key'), $paths);

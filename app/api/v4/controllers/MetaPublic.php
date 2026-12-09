@@ -66,7 +66,7 @@ class MetaPublic extends AbstractApi
     public function get_index(): Response
     {
         $db = $this->route->getParam('database');
-        $this->connection->database = $db;
+        $this->connection = $this->connection->withDatabase($db);
         $layers = new Layer(connection: $this->connection);
         if (!in_array(Input::get('noRestriction'), ['', 'true', '1', 't'], true)) {
             $restriction = true; // Leave out column restrictions

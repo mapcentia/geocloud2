@@ -66,12 +66,12 @@ $connection = new Connection();
 // Allow override of Postgres user/pw via POST
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!empty($_POST['pg_user'])) {
-        $connection->user = trim((string)$_POST['pg_user']);
+        $connection = $connection->withUser(trim((string)$_POST['pg_user']));
         // Also set static config so newly created connections (used by changeOwner) use these creds
         \app\conf\Connection::$param['postgisuser'] = $connection->user;
     }
     if (!empty($_POST['pg_password'])) {
-        $connection->password = (string)$_POST['pg_password'];
+        $connection = $connection->withPassword((string)$_POST['pg_password']);
         \app\conf\Connection::$param['postgispw'] = $connection->password;
     }
 }
@@ -80,7 +80,7 @@ $connected = false;
 $conn = null;
 
 if ($dbName) {
-    $connection->database = $dbName;
+    $connection = $connection->withDatabase($dbName);
     try {
         $conn = new \app\inc\Model(connection: $connection);
         $conn->connect();

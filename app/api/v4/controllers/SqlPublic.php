@@ -57,7 +57,7 @@ class SqlPublic extends AbstractApi
     public function post_index(): Response
     {
         $db = $this->route->getParam('database');
-        $this->connection->database = $db;
+        $this->connection = $this->connection->withDatabase($db);
         // The caller is anonymous: the relation's authentication level decides ("None" reads and
         // writes, "Write" reads only, "Read/write" nothing), as on the
         // other token-less routes. The JWT below only fills the fields the SQL controller

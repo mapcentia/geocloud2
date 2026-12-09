@@ -67,7 +67,7 @@ class ConfigurationPublic extends AbstractApi
         if (!preg_match('/^[A-Za-z0-9_\-]+$/D', (string)$database)) {
             throw self::databaseNotFound();
         }
-        $this->connection->database = $database;
+        $this->connection = $this->connection->withDatabase($database);
         $model = new ConfigurationModel($this->connection);
         try {
             if ($key === null) {

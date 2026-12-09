@@ -11,21 +11,33 @@
  *
  * Objects of this class are used to inject into any other class that needs to access the database.
  *
+ * A Connection is immutable. One object is shared by every model of a request, and a model
+ * resolves its PDO from the connection's database on each query, so changing a shared object
+ * would silently repoint all of them. To address another database, schema or role, derive a
+ * new object with withDatabase(), withSchema(), withUser() or withPassword().
  */
 
 namespace app\inc;
 
 use app\conf\App;
 
-final class Connection
+final readonly class Connection
 {
-    public function __construct(public ?string $host = null,
-                                public ?string $user = null,
-                                public ?string $password = null,
-                                public ?string $database = null,
-                                public ?string $port = null,
-                                public ?string $schema = null,
-                                public ?bool   $pgbouncer = null,
+    public ?string $host;
+    public ?string $user;
+    public ?string $password;
+    public ?string $database;
+    public ?string $port;
+    public ?string $schema;
+    public ?bool $pgbouncer;
+
+    public function __construct(?string $host = null,
+                                ?string $user = null,
+                                ?string $password = null,
+                                ?string $database = null,
+                                ?string $port = null,
+                                ?string $schema = null,
+                                ?bool   $pgbouncer = null,
     )
     {
         \app\conf\Connection::$param['postgishost'] = \app\conf\Connection::$param['postgishost'] ?? getenv('POSTGRES_HOST');
@@ -42,5 +54,43 @@ final class Connection
         $this->password = $password ?? \app\conf\Connection::$param['postgispw'];
         $this->pgbouncer = $pgbouncer ?? \app\conf\Connection::$param['pgbouncer'];
         $this->schema = $schema ?? \app\conf\Connection::$param['postgisschema'] ?? 'public';
+    }
+
+    /** A copy of this connection that addresses another database. */
+    public function withDatabase(?string $database): self
+    {
+        return $this->with('database', $database);
+    }
+
+    /** A copy of this connection with another default schema. */
+    public function withSchema(?string $schema): self
+    {
+        return $this->with('schema', $schema);
+    }
+
+    /** A copy of this connection for another role. Unlike the constructor it does not consult App::$param['setUser']. */
+    public function withUser(?string $user): self
+    {
+        return $this->with('user', $user);
+    }
+
+    /** A copy of this connection with another password. */
+    public function withPassword(?string $password): self
+    {
+        return $this->with('password', $password);
+    }
+
+    /**
+     * An exact copy with one property replaced. The constructor is bypassed on purpose: it
+     * resolves defaults and the setUser switch, and a copy must not re-resolve what the
+     * original already settled.
+     */
+    private function with(string $property, mixed $value): self
+    {
+        $copy = new \ReflectionClass(self::class)->newInstanceWithoutConstructor();
+        foreach (get_object_vars($this) as $name => $current) {
+            $copy->$name = $name === $property ? $value : $current;
+        }
+        return $copy;
     }
 }

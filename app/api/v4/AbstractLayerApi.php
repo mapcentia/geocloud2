@@ -51,7 +51,7 @@ abstract class AbstractLayerApi extends AbstractApi
      * Regenerates the WMS and WFS mapfiles — the API equivalent of the GUI's writeFiles().
      *
      * Mapfile generation is scoped to $connection->schema (defaults to 'public' otherwise), so
-     * we clone the connection with the target schema before instantiating the model —
+     * we derive a connection with the target schema before instantiating the model —
      * otherwise mutations would regenerate the 'public' mapfiles instead of the layer's.
      *
      * @param string|null $schema Schema to regenerate mapfiles for. Defaults to the current
@@ -59,8 +59,7 @@ abstract class AbstractLayerApi extends AbstractApi
      */
     protected function writeMapFiles(?string $schema = null): void
     {
-        $connection = clone $this->connection;
-        $connection->schema = $schema ?? explode('.', $this->layerKey)[0];
+        $connection = $this->connection->withSchema($schema ?? explode('.', $this->layerKey)[0]);
         $mapfile = new MapfileModel(connection: $connection);
         $mapfile->writeMapfile($mapfile->generateWms(), 'wms');
         $mapfile->writeMapfile($mapfile->generateWfs(), 'wfs');

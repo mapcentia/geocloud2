@@ -353,8 +353,7 @@ class File extends AbstractApi
             $styled = new Classification(table: $key, connection: $this->connection)->addDefaultClassIfNone((string)$type, $table) || $styled;
         }
         if ($styled) {
-            $connection = clone $this->connection;
-            $connection->schema = $schema;
+            $connection = $this->connection->withSchema($schema);
             $mapfile = new Mapfile(connection: $connection);
             $mapfile->writeMapfile($mapfile->generateWms(), 'wms');
             $mapfile->writeMapfile($mapfile->generateWfs(), 'wfs');

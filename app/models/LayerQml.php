@@ -163,8 +163,7 @@ class LayerQml extends Model
      */
     private function writeProject(string $qml, string $schema, string $table): array
     {
-        $connection = clone $this->connection;
-        $connection->schema = $schema;
+        $connection = $this->connection->withSchema($schema);
         try {
             return new Qgisfile($connection)->project(qml: $qml, schema: $schema, rel: $table);
         } catch (\UnhandledMatchError) {

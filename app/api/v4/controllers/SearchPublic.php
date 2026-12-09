@@ -103,7 +103,7 @@ class SearchPublic extends Search
     public function validate(): void
     {
         $this->initParams();
-        $this->connection->database = $this->database();
+        $this->connection = $this->connection->withDatabase($this->database());
     }
 
     /**

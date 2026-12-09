@@ -376,9 +376,8 @@ final class MapcacheTileset extends AbstractApi
             }
             $connection = new Connection(user: $jwt['uid'], database: $database, schema: $schema);
             $auth = new Authorization(connection: $connection);
-            // User lives in the central user database and repoints whatever
-            // Connection it is handed ($connection->database = mapcentia), so
-            // it gets its own: $connection must still address $database for the
+            // User reads the central user database through a connection derived from
+            // the one it is handed; $connection keeps addressing $database for the
             // privileges lookup below, which reads settings.getColumns() there.
             $chain = new User(connection: new Connection(user: $jwt['uid'], database: $database, schema: $schema))
                 ->getFullInheritance($jwt['userGroup'] ?? [], $database);

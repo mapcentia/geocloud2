@@ -48,7 +48,13 @@ abstract class AbstractApi implements ApiInterface
         'index_method', 'checks', 'geom_type', 'srid', 'is_array', 'udt_name'];
 
 
-    public function __construct(protected readonly Connection $connection)
+    /**
+     * @param Connection $connection The request connection. Not readonly: the token-less
+     *                               controllers only learn their database from the URL, after
+     *                               construction, and replace it with withDatabase(). The
+     *                               Connection object itself is immutable.
+     */
+    public function __construct(protected Connection $connection)
     {
     }
 
