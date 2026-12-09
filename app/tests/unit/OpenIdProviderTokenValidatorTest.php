@@ -136,6 +136,19 @@ class OpenIdProviderTokenValidatorTest extends Unit
         $this->assertInvalid(fn() => $this->validator->validate($this->token($other, 'k1'), ['gc2']));
     }
 
+    public function testRejectsTokenWithoutKid(): void
+    {
+        $key = $this->serveOneKey();
+        $jwt = JWT::encode(['iss' => self::ISSUER, 'aud' => 'gc2', 'exp' => time() + 60], $key, 'RS256');
+        $this->assertInvalid(fn() => $this->validator->validate($jwt, ['gc2']));
+    }
+
+    public function testRejectsMalformedToken(): void
+    {
+        $this->serveOneKey();
+        $this->assertInvalid(fn() => $this->validator->validate('not-a-jwt', ['gc2']));
+    }
+
     public function testNonceMustMatchWhenGiven(): void
     {
         $key = $this->serveOneKey();

@@ -49,25 +49,28 @@ final class ProviderTokenValidator
         $jwksKey = 'openid_jwks_' . md5($this->config->metaDataUri);
         $jwksUri = $meta['jwks_uri'];
 
-        $claims = null;
-        for ($attempt = 0; $attempt < 2 && $claims === null; $attempt++) {
+        $kid = self::kidOf($jwt);
+        $keys = [];
+        for ($attempt = 0; $attempt < 2; $attempt++) {
             $jwks = $this->cached($jwksKey, fn() => $this->fetchJson($jwksUri));
             try {
                 $keys = JWK::parseKeySet($jwks, 'RS256');
-                $claims = JWT::decode($jwt, $keys);
-            } catch (\UnexpectedValueException $e) {
-                // Firebase signals an unknown kid with an UnexpectedValueException; refetch once.
-                if ($attempt === 0 && str_contains($e->getMessage(), '"kid"')) {
-                    Cache::deleteItem($jwksKey);
-                    continue;
-                }
-                throw self::invalid($e->getMessage(), $e);
             } catch (Throwable $e) {
                 throw self::invalid($e->getMessage(), $e);
             }
+            if (isset($keys[$kid])) {
+                break;
+            }
+            // Unknown key id: the provider may have rotated keys. Refetch once.
+            Cache::deleteItem($jwksKey);
         }
-        if ($claims === null) {
+        if (!isset($keys[$kid])) {
             throw self::invalid('Unknown signing key');
+        }
+        try {
+            $claims = JWT::decode($jwt, $keys);
+        } catch (Throwable $e) {
+            throw self::invalid($e->getMessage(), $e);
         }
 
         if (($claims->iss ?? null) !== $meta['issuer']) {
@@ -82,6 +85,24 @@ final class ProviderTokenValidator
             throw self::invalid('Nonce mismatch');
         }
         return $claims;
+    }
+
+    /** The kid from the JWT header; the token must be three segments with a readable header and a kid. */
+    private static function kidOf(string $jwt): string
+    {
+        $parts = explode('.', $jwt);
+        if (count($parts) !== 3) {
+            throw self::invalid('Malformed token');
+        }
+        $json = base64_decode(strtr($parts[0], '-_', '+/'), true);
+        $header = $json === false ? null : json_decode($json, true);
+        if (!is_array($header)) {
+            throw self::invalid('Unreadable token header');
+        }
+        if (!isset($header['kid']) || !is_string($header['kid']) || $header['kid'] === '') {
+            throw self::invalid('Token has no key id');
+        }
+        return $header['kid'];
     }
 
     private static function invalid(string $message, ?Throwable $previous = null): GC2Exception
