@@ -238,6 +238,23 @@ class App
         // registered on the OAuth client. Host names only, e.g. "app.example.com".
         "redirectUriHosts" => [],
 
+        // Login through an external OpenID provider (e.g. Keycloak). Uncomment and fill in.
+        // "openIdConfig" => [
+        //     "clientId" => "gc2",                      // client id registered at the provider
+        //     "clientSecret" => "change-me",            // server only. When set, the provider button is shown on the sign-in page
+        //     "label" => "OpenID",                      // text of the sign-in button (default "OpenID")
+        //     "metaDataUri" => "https://idp.example.com/realms/example/.well-known/openid-configuration",
+        //     "scope" => "openid email profile",        // default
+        //     "authUri" => "https://idp.example.com/realms/example/protocol/openid-connect/auth",
+        //     "tokenUri" => "https://idp.example.com/realms/example/protocol/openid-connect/token",
+        //     "logoutUri" => "https://idp.example.com/realms/example/protocol/openid-connect/logout",
+        //     "host" => "https://gc2.example.com",
+        //     "redirectUris" => ["https://gc2.example.com/auth/callback"],
+        //     // Further provider clients whose tokens the token-exchange grant accepts.
+        //     // Without it only "clientId" is accepted.
+        //     "trustedClientIds" => ["portal"],
+        // ],
+
         // Meta properties
         "vidiUrl" => "http://127.0.0.1:3000",
 
