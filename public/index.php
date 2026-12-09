@@ -134,7 +134,7 @@ function setHeaders(): void
     // snapshot Parquet files; the exposed headers let scripts read the sizes,
     // ranges and ETags those responses carry.
     header("Access-Control-Allow-Headers: Origin, Content-Type, Authorization, X-Requested-With, Accept, Session, Cache-Control, Range, If-Range");
-    header("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, ETag, Last-Modified, Location");
+    header("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges, ETag, Last-Modified, Location, Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset");
     header("Access-Control-Allow-Credentials: true");
     header("Access-Control-Allow-Methods: GET, PUT, POST, DELETE, HEAD, OPTIONS");
 }
@@ -500,13 +500,24 @@ $handler = static function () use ($routes) {
                 && Input::getPath()->part(2) === 'v4'
                 && (Input::getPath()->part(3) === 'ows'
                     || (Input::getPath()->part(3) === 'ogc' && str_ends_with(rtrim((string)$requestPathForLimit, '/'), '/map')));
-            RateLimiter::consumeForJwt(
+            $rateLimit = RateLimiter::consume(
                 Input::getJwtToken(),
                 $isOws
                     ? (App::$param['apiV4']['owsRateLimitPerMinute'] ?? 1200)
-                    : (App::$param['apiV4']['rateLimitPerMinute'] ?? 120),
+                    : (App::$param['apiV4']['rateLimitPerMinute'] ?? 1200),
                 $isOws ? 'ows' : 'api'
             );
+            if ($rateLimit !== null) {
+                // Tell the client where its budget stands, so it can pace itself and, on a
+                // 429, wait exactly as long as needed instead of guessing.
+                header("X-RateLimit-Limit: {$rateLimit['limit']}");
+                header("X-RateLimit-Remaining: {$rateLimit['remaining']}");
+                header("X-RateLimit-Reset: {$rateLimit['reset']}");
+                if ($rateLimit['exceeded']) {
+                    header("Retry-After: {$rateLimit['reset']}");
+                    throw RateLimiter::exceeded();
+                }
+            }
             // At this point we just validate the token, but we do not yet know if the user is allowed to access the API
             try {
                 $jwt = Jwt::validate();

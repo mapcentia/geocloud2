@@ -10,130 +10,142 @@ namespace app\inc;
 
 use app\conf\App;
 use app\exceptions\GC2Exception;
-use DateTime;
 
 class RateLimiter
 {
     /**
-     * Applies rate limiting based on a provided JWT (JSON Web Token).
+     * Applies rate limiting based on a provided JWT (JSON Web Token) and throws when the
+     * budget is spent. See consume() for the parameters; this is consume() for callers that
+     * do not report the budget to the client.
      *
-     * Depending on configuration, the rate limiting can be implemented
-     * using a fixed or sliding window approach. If no token is provided,
-     * the method does not perform any rate limiting.
-     *
-     * @param string|null $jwtToken The JWT to be used for identifying the consumer.
-     *                              If null, no rate-limit actions will be applied.
-     * @param int|null $maxPerMinute The maximum number of allowed requests per minute.
-     *                               Defaults to a configured value if null. If set to a non-positive
-     *                               value, rate limiting is disabled.
-     * @param string $bucket Counter bucket name. Callers that should not share a rate-limit
-     *                       counter with the default v4 API traffic (e.g. OWS tile/GetMap
-     *                       requests) must pass a distinct bucket so heavy traffic on one
-     *                       doesn't 429 the other.
-     *
-     * @return void
-     * @throws GC2Exception
+     * @throws GC2Exception 429 RATE_LIMIT_EXCEEDED
      */
     public static function consumeForJwt(?string $jwtToken, ?int $maxPerMinute = null, string $bucket = 'api'): void
     {
+        $status = self::consume($jwtToken, $maxPerMinute, $bucket);
+        if ($status !== null && $status['exceeded']) {
+            throw self::exceeded();
+        }
+    }
+
+    public static function exceeded(): GC2Exception
+    {
+        return new GC2Exception("Too Many Requests", 429, null, "RATE_LIMIT_EXCEEDED");
+    }
+
+    /**
+     * Counts one call against the budget of a JWT and reports where the budget stands, so
+     * the front controller can tell the client (X-RateLimit-*, Retry-After) before it
+     * refuses. Does not throw.
+     *
+     * Depending on configuration the window is fixed (calendar minute) or sliding. Without
+     * a token nothing is counted.
+     *
+     * @param string|null $jwtToken The JWT identifying the consumer. Null: not limited.
+     * @param int|null $maxPerMinute Allowed calls per window. Defaults to the configured value;
+     *                               a non-positive value disables the limit.
+     * @param string $bucket Counter bucket name. Callers that should not share a counter with
+     *                       the default v4 API traffic (e.g. OWS tile/GetMap requests) pass a
+     *                       distinct bucket so heavy traffic on one doesn't 429 the other.
+     *
+     * @return array{limit:int, remaining:int, reset:int, exceeded:bool}|null null when the call
+     *         is not limited. "reset" is seconds: until a call is accepted again when exceeded,
+     *         otherwise until the budget starts to refill.
+     */
+    public static function consume(?string $jwtToken, ?int $maxPerMinute = null, string $bucket = 'api'): ?array
+    {
         if (!$jwtToken) {
             // No token -> nothing to limit here (v4 endpoints that require token will fail elsewhere if missing)
-            return;
+            return null;
         }
 
-        $limit = $maxPerMinute ?? (App::$param['apiV4']['rateLimitPerMinute'] ?? 120);
+        $limit = $maxPerMinute ?? (App::$param['apiV4']['rateLimitPerMinute'] ?? 1200);
         if ($limit <= 0) {
             // Non-positive -> treat as disabled
-            return;
+            return null;
         }
 
+        $hash = substr(hash('sha256', $jwtToken), 0, 32);
+        $now = time();
         $mode = strtolower(App::$param['apiV4']['rateLimitMode'] ?? 'fixed');
         if ($mode === 'sliding') {
-            self::consumeSlidingWindow($jwtToken, $limit, (int)(App::$param['apiV4']['rateLimitWindowSeconds'] ?? 60), $bucket);
-            return;
+            $windowSeconds = (int)(App::$param['apiV4']['rateLimitWindowSeconds'] ?? 60);
+            if ($windowSeconds <= 0) {
+                $windowSeconds = 60;
+            }
+            $item = Cache::getItem("ratelimit_v4_sw_{$bucket}_$hash");
+            $data = $item->isHit() ? $item->get() : [];
+            [$counts, $status] = self::slidingStatus(is_array($data) ? $data : [], $now, $limit, $windowSeconds);
+            // Short TTL beyond the window
+            $item->set($counts)->expiresAfter($windowSeconds + 10);
+            Cache::save($item);
+            return $status;
         }
 
         // Default: fixed window per minute
-        self::consumeFixedWindow($jwtToken, $limit, $bucket);
-    }
-
-    /**
-     * Fixed-window limiting per calendar minute
-     * @throws GC2Exception
-     */
-    private static function consumeFixedWindow(string $jwtToken, int $limit, string $bucket): void
-    {
-        $hash = substr(hash('sha256', $jwtToken), 0, 32);
-        $window = (new DateTime('now'))->format('YmdHi'); // fixed window per minute
-        $key = "ratelimit_v4_fw_{$bucket}_{$hash}{$window}";
-
-        $item = Cache::getItem($key);
-        $count = 0;
-        if ($item->isHit()) {
-            $count = (int)($item->get() ?? 0);
-        }
-        $count++;
+        $item = Cache::getItem("ratelimit_v4_fw_{$bucket}_{$hash}" . intdiv($now, 60));
+        $count = ($item->isHit() ? (int)($item->get() ?? 0) : 0) + 1;
         $item->set($count)->expiresAfter(70); // expire slightly after a minute window
         Cache::save($item);
-
-        if ($count > $limit) {
-            throw new GC2Exception("Too Many Requests", 429, null, "RATE_LIMIT_EXCEEDED");
-        }
+        return self::fixedStatus($count, $now, $limit);
     }
 
     /**
-     * Sliding-window limiting over the last N seconds (default 60), per JWT.
-     * Stores a small map of second=>count for the recent window.
-     * @throws GC2Exception
+     * Budget of a fixed one-minute window after its $count-th call.
+     *
+     * @return array{limit:int, remaining:int, reset:int, exceeded:bool}
      */
-    private static function consumeSlidingWindow(string $jwtToken, int $limit, int $windowSeconds, string $bucket): void
+    public static function fixedStatus(int $count, int $now, int $limit): array
     {
-        if ($windowSeconds <= 0) {
-            $windowSeconds = 60;
-        }
-        $now = time();
-        $currentSec = $now; // unix second resolution
+        return [
+            'limit' => $limit,
+            'remaining' => max(0, $limit - $count),
+            'reset' => 60 - ($now % 60),
+            'exceeded' => $count > $limit,
+        ];
+    }
+
+    /**
+     * Adds one call at $now to a sliding window of per-second counters and reports the budget.
+     * Refused calls are counted too, as before.
+     *
+     * @param array<int|string,int|string> $counts unix second => calls in that second
+     * @return array{0: array<int,int>, 1: array{limit:int, remaining:int, reset:int, exceeded:bool}}
+     *         the pruned counters to store, and the status
+     */
+    public static function slidingStatus(array $counts, int $now, int $limit, int $windowSeconds): array
+    {
         $cutoff = $now - ($windowSeconds - 1);
-
-        $hash = substr(hash('sha256', $jwtToken), 0, 32);
-        $key = "ratelimit_v4_sw_{$bucket}_$hash";
-
-        $item = Cache::getItem($key);
-        $bucket = [];
-        if ($item->isHit()) {
-            $data = $item->get();
-            if (is_array($data)) {
-                $bucket = $data;
+        $kept = [];
+        foreach ($counts as $sec => $cnt) {
+            if ((int)$sec >= $cutoff) {
+                $kept[(int)$sec] = (int)$cnt;
             }
         }
+        $kept[$now] = ($kept[$now] ?? 0) + 1;
+        ksort($kept);
+        $sum = array_sum($kept);
+        $exceeded = $sum > $limit;
 
-        // Prune old entries and sum
-        $sum = 0;
-        foreach ($bucket as $sec => $cnt) {
-            // Ensure integer keys and values
-            $secInt = (int)$sec;
-            $cntInt = (int)$cnt;
-            if ($secInt >= $cutoff) {
-                $sum += $cntInt;
-            } else {
-                unset($bucket[$sec]);
+        // A second leaves the window $windowSeconds after it was counted. Not exceeded: the
+        // budget starts to refill when the oldest second leaves. Exceeded: wait until enough
+        // seconds have left to make room for one call.
+        $reset = array_key_first($kept) + $windowSeconds - $now;
+        if ($exceeded) {
+            $running = $sum;
+            foreach ($kept as $sec => $cnt) {
+                $running -= $cnt;
+                if ($running < $limit) {
+                    $reset = $sec + $windowSeconds - $now;
+                    break;
+                }
             }
         }
-
-        // Increment current second
-        if (!isset($bucket[$currentSec])) {
-            $bucket[$currentSec] = 0;
-        }
-        $bucket[$currentSec]++;
-        $sum++;
-
-        // Save updated bucket with a short TTL beyond the window
-        $ttl = $windowSeconds + 10;
-        $item->set($bucket)->expiresAfter($ttl);
-        Cache::save($item);
-
-        if ($sum > $limit) {
-            throw new GC2Exception("Too Many Requests", 429, null, "RATE_LIMIT_EXCEEDED");
-        }
+        return [$kept, [
+            'limit' => $limit,
+            'remaining' => max(0, $limit - $sum),
+            'reset' => max(1, $reset),
+            'exceeded' => $exceeded,
+        ]];
     }
 }

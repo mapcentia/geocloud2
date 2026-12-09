@@ -41,6 +41,23 @@ class App
             "fetchSize" => 100,
         ],
 
+        // Rate limit per token on /api/v4. Calls without a token are not counted. Every
+        // limited response carries X-RateLimit-Limit, X-RateLimit-Remaining and
+        // X-RateLimit-Reset (seconds); a refused call is 429 RATE_LIMIT_EXCEEDED with
+        // Retry-After (seconds).
+        "apiV4" => [
+            // "fixed" counts per calendar minute. "sliding" counts over the last
+            // rateLimitWindowSeconds seconds.
+            "rateLimitMode" => "fixed",
+            "rateLimitWindowSeconds" => 60, // only used if mode is sliding
+            // Calls allowed per window (per minute in fixed mode; despite the name, per
+            // rateLimitWindowSeconds in sliding mode). 0 or less disables the limit.
+            "rateLimitPerMinute" => 1200,
+            // Same, for map image traffic (/api/v4/ows and the OGC API /map endpoints),
+            // which is counted separately.
+            "owsRateLimitPerMinute" => 1200,
+        ],
+
         "sessionHandler" => [
             "type" => "redis",
             "host" => "redis:6379", // without tcp:
