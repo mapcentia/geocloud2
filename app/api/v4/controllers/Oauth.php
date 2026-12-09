@@ -338,9 +338,10 @@ class Oauth extends AbstractApi
             try {
                 $token = Jwt::changeCodeForAccessToken($data['code'], $data['code_verifier']);
                 $tokenData = Jwt::parse($token)['data'];
-                // Create a refresh token from the access token
+                // Create a refresh token from the access token. It carries the same user
+                // claims: the refresh grant mints the next access token from them alone.
                 $superUserApiKey = new Setting(connection: new Connection(database: $tokenData['database']))->getApiKeyForSuperUser();
-                $refreshToken = Jwt::createJWT($superUserApiKey, $tokenData['database'], $tokenData['uid'], $tokenData['superUser'], $tokenData['userGroup'], false);
+                $refreshToken = Jwt::createJWT($superUserApiKey, $tokenData['database'], $tokenData['uid'], $tokenData['superUser'], $tokenData['userGroup'], false, false, null, null, $tokenData['properties'] ?? null, $tokenData['email'] ?? null);
             } catch (GC2Exception) {
                 return self::error("invalid_grant", "Code doesn't exists, is expired or code challenge failed.", 400);
             }
@@ -390,7 +391,8 @@ class Oauth extends AbstractApi
                     return self::error("invalid_client", "Client secret is wrong", 401);
                 }
             }
-            $token = (new Session())->createOAuthResponse($user['parentdb'], $user['screen_name'], !$user['subuser'], false, $user['usergroup']);
+            // $user is the session of whoever approved the code.
+            $token = (new Session())->createOAuthResponse($user['parentdb'], $user['screen_name'], !$user['subuser'], false, $user['usergroup'], properties: $user['properties'] ?? null, email: $user['email'] ?? null);
             Jwt::clearDeviceCode($data['device_code']);
             return new PostResponse($token);
         }

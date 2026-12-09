@@ -144,6 +144,7 @@ class Session extends Model
                     code: $grantType == GrantType::AUTHORIZATION_CODE,
                     userGroup:  $userGroupFullChain,
                     properties: $response['data']['properties'],
+                    email: $response['data']['email'],
                 );
             }
             // Insert into logins
