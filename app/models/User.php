@@ -41,10 +41,13 @@ class User extends Model
 
     function __construct(?string $userId = null, ?string $parentDb = null, ?Connection $connection = null)
     {
-        // Set the database to the user database
+        // Users live in the central user database. Work on a copy: the Connection handed in
+        // is the caller's (typically the request connection), and retargeting it in place
+        // would send every later query of the request to the user database.
         if (!$connection) {
-            $connection =  new Connection(database: Globals::$userDatabase);
+            $connection = new Connection(database: Globals::$userDatabase);
         } else {
+            $connection = clone $connection;
             $connection->database = Globals::$userDatabase;
         }
         parent::__construct(connection: $connection);
