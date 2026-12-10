@@ -11,18 +11,22 @@ use app\exceptions\GC2Exception;
 use app\inc\Cache;
 use Firebase\JWT\JWK;
 use Firebase\JWT\JWT;
+use Firebase\JWT\Key;
 use GuzzleHttp\ClientInterface;
 use stdClass;
 use Throwable;
 
 /**
  * Validates ID/access tokens issued by the external OpenID provider: signature (JWKS),
- * issuer, expiry, audience/azp and optionally nonce. Metadata and JWKS are cached for an hour.
+ * issuer, expiry (with 60 s clock tolerance), client (azp, else aud) and optionally nonce. Metadata and
+ * JWKS are cached for an hour.
  */
 final class ProviderTokenValidator
 {
     private const TTL = 3600;
     private const REFETCH_COOLDOWN = 60;
+    /** Seconds of clock difference to the provider tolerated on exp, nbf and iat. */
+    private const LEEWAY = 60;
 
     public function __construct(private readonly ProviderConfig $config, private readonly ClientInterface $http)
     {
@@ -41,7 +45,7 @@ final class ProviderTokenValidator
     }
 
     /**
-     * @param string[] $allowedClients client ids accepted in aud or azp
+     * @param string[] $allowedClients client ids accepted: the azp when the token has one, else the aud
      * @throws GC2Exception INVALID_PROVIDER_TOKEN, PROVIDER_UNAVAILABLE
      */
     public function validate(string $jwt, array $allowedClients, ?string $nonce = null): stdClass
@@ -52,15 +56,10 @@ final class ProviderTokenValidator
 
         $refetchKey = 'openid_jwks_refetch_' . md5($this->config->metaDataUri);
         $kid = self::kidOf($jwt);
-        $keys = [];
+        $key = null;
         for ($attempt = 0; $attempt < 2; $attempt++) {
-            $jwks = $this->cached($jwksKey, fn() => $this->fetchJson($jwksUri));
-            try {
-                $keys = JWK::parseKeySet($jwks, 'RS256');
-            } catch (Throwable $e) {
-                throw self::invalid($e->getMessage(), $e);
-            }
-            if (isset($keys[$kid])) {
+            $key = self::keyFor($this->keySet($jwksKey, $jwksUri), $kid);
+            if ($key !== null) {
                 break;
             }
             // Unknown key id: the provider may have rotated keys. Refetch once, but not more
@@ -77,13 +76,19 @@ final class ProviderTokenValidator
                 Cache::deleteItem($jwksKey);
             }
         }
-        if (!isset($keys[$kid])) {
+        if ($key === null) {
             throw self::invalid('Unknown signing key');
         }
+        // Tolerates a provider clock a little ahead of or behind GC2's. JWT::$leeway is shared with
+        // GC2's own token decoding, so it is put back whatever happens.
+        $previousLeeway = JWT::$leeway;
+        JWT::$leeway = self::LEEWAY;
         try {
-            $claims = JWT::decode($jwt, $keys);
+            $claims = JWT::decode($jwt, $key);
         } catch (Throwable $e) {
             throw self::invalid($e->getMessage(), $e);
+        } finally {
+            JWT::$leeway = $previousLeeway;
         }
         // php-jwt only checks exp when present; a token without it would never expire.
         if (!isset($claims->exp) || !(is_int($claims->exp) || is_float($claims->exp))) {
@@ -93,15 +98,82 @@ final class ProviderTokenValidator
         if (($claims->iss ?? null) !== $meta['issuer']) {
             throw self::invalid('Wrong issuer');
         }
-        $aud = (array)($claims->aud ?? []);
-        $azp = isset($claims->azp) ? [$claims->azp] : [];
-        if (!array_intersect(array_merge($aud, $azp), $allowedClients)) {
-            throw self::invalid('Token was not issued for a trusted client');
-        }
+        self::checkClient($claims, $allowedClients);
         if ($nonce !== null && ($claims->nonce ?? null) !== $nonce) {
             throw self::invalid('Nonce mismatch');
         }
         return $claims;
+    }
+
+    /**
+     * The token must be issued to a listed client: when it names its authorized party (azp), that
+     * client must be listed; only a token without azp is judged by its audience (aud).
+     */
+    private static function checkClient(stdClass $claims, array $allowedClients): void
+    {
+        if (isset($claims->azp)) {
+            if (!is_string($claims->azp) || !in_array($claims->azp, $allowedClients, true)) {
+                throw self::invalid('Token was not issued for a trusted client');
+            }
+            return;
+        }
+        $aud = $claims->aud ?? [];
+        $aud = is_string($aud) ? [$aud] : $aud;
+        if (!is_array($aud)) {
+            throw self::invalid('Token has an unreadable audience');
+        }
+        foreach ($aud as $entry) {
+            if (!is_string($entry)) {
+                throw self::invalid('Token has an unreadable audience');
+            }
+        }
+        if (!array_intersect($aud, $allowedClients)) {
+            throw self::invalid('Token was not issued for a trusted client');
+        }
+    }
+
+    /**
+     * The provider's key set (cached). A set without a usable "keys" list is a provider fault: it is
+     * not kept in the cache, so the next request fetches it again.
+     * @throws GC2Exception PROVIDER_UNAVAILABLE
+     */
+    private function keySet(string $cacheKey, string $uri): array
+    {
+        $jwks = $this->cached($cacheKey, fn() => $this->fetchJson($uri));
+        if (!isset($jwks['keys']) || !is_array($jwks['keys']) || $jwks['keys'] === []) {
+            Cache::deleteItem($cacheKey);
+            throw new GC2Exception('The OpenID provider published no signing keys', 502, null, 'PROVIDER_UNAVAILABLE');
+        }
+        return $jwks;
+    }
+
+    /**
+     * The key of the set whose kid is the token's, or null when the set has none. Only that entry is
+     * parsed, so an entry php-jwt cannot read (another curve, an encryption key) does not matter. The
+     * algorithm comes from the key (RS256 when it names none), never from the token alone.
+     * @throws GC2Exception INVALID_PROVIDER_TOKEN when the matching entry cannot be used
+     */
+    private static function keyFor(array $jwks, string $kid): ?Key
+    {
+        $error = null;
+        foreach ($jwks['keys'] as $entry) {
+            if (!is_array($entry) || ($entry['kid'] ?? null) !== $kid) {
+                continue;
+            }
+            try {
+                $key = JWK::parseKey($entry, 'RS256');
+            } catch (Throwable $e) {
+                $error = $e;
+                continue;
+            }
+            if ($key !== null) {
+                return $key;
+            }
+        }
+        if ($error !== null) {
+            throw self::invalid('The signing key cannot be used: ' . $error->getMessage(), $error);
+        }
+        return null;
     }
 
     /** The kid from the JWT header; the token must be three segments with a readable header and a kid. */
@@ -131,7 +203,10 @@ final class ProviderTokenValidator
     {
         $item = Cache::getItem($key);
         if ($item !== null && $item->isHit()) {
-            return $item->get();
+            $value = $item->get();
+            if (is_array($value)) {
+                return $value;
+            }
         }
         $value = $fetch();
         if ($item !== null) {

@@ -127,7 +127,117 @@ class OpenIdProviderTokenValidatorTest extends Unit
     public function testRejectsExpired(): void
     {
         $key = $this->serveOneKey();
-        $this->assertInvalid(fn() => $this->validator->validate($this->token($key, 'k1', ['exp' => time() - 60]), ['gc2']));
+        $this->assertInvalid(fn() => $this->validator->validate($this->token($key, 'k1', ['exp' => time() - 300]), ['gc2']));
+    }
+
+    public function testAcceptsTokenExpiredWithinClockTolerance(): void
+    {
+        $key = $this->serveOneKey();
+        $claims = $this->validator->validate($this->token($key, 'k1', ['exp' => time() - 30]), ['gc2']);
+        $this->assertSame('gc2', $claims->aud);
+    }
+
+    public function testAcceptsIatAndNbfSlightlyInTheFuture(): void
+    {
+        $key = $this->serveOneKey();
+        $this->validator->validate($this->token($key, 'k1', ['iat' => time() + 30]), ['gc2']);
+        $claims = $this->validator->validate($this->token($key, 'k1', ['nbf' => time() + 30, 'iat' => time() + 30]), ['gc2']);
+        $this->assertSame('gc2', $claims->aud);
+    }
+
+    public function testRejectsIatOrNbfFarInTheFuture(): void
+    {
+        $key = $this->serveOneKey();
+        $this->assertInvalid(fn() => $this->validator->validate($this->token($key, 'k1', ['iat' => time() + 300]), ['gc2']));
+        $this->assertInvalid(fn() => $this->validator->validate($this->token($key, 'k1', ['nbf' => time() + 300]), ['gc2']));
+    }
+
+    public function testRestoresTheLeewayAfterValidation(): void
+    {
+        $previous = JWT::$leeway;
+        JWT::$leeway = 7;
+        try {
+            $key = $this->serveOneKey();
+            $this->validator->validate($this->token($key, 'k1'), ['gc2']);
+            $this->assertSame(7, JWT::$leeway, 'after success');
+            $this->assertInvalid(fn() => $this->validator->validate($this->token($key, 'k1', ['exp' => time() - 300]), ['gc2']));
+            $this->assertSame(7, JWT::$leeway, 'after failure');
+        } finally {
+            JWT::$leeway = $previous;
+        }
+    }
+
+    public function testAzpListedIsAcceptedWhateverTheAud(): void
+    {
+        $key = $this->serveOneKey();
+        $claims = $this->validator->validate($this->token($key, 'k1', ['aud' => 'something-else', 'azp' => 'gc2']), ['gc2']);
+        $this->assertSame('gc2', $claims->azp);
+    }
+
+    public function testAzpUnlistedIsRefusedEvenWhenAudIsListed(): void
+    {
+        $key = $this->serveOneKey();
+        $this->assertInvalid(fn() => $this->validator->validate($this->token($key, 'k1', ['aud' => ['gc2'], 'azp' => 'other-app']), ['gc2']));
+        $this->assertInvalid(fn() => $this->validator->validate($this->token($key, 'k1', ['aud' => 'gc2', 'azp' => 'other-app']), ['gc2']));
+    }
+
+    public function testWithoutAzpTheAudMustBeListed(): void
+    {
+        $key = $this->serveOneKey();
+        $this->validator->validate($this->token($key, 'k1', ['aud' => 'gc2']), ['gc2']);
+        $this->validator->validate($this->token($key, 'k1', ['aud' => ['account', 'gc2']]), ['gc2']);
+        $this->assertInvalid(fn() => $this->validator->validate($this->token($key, 'k1', ['aud' => 'account']), ['gc2']));
+        $this->assertInvalid(fn() => $this->validator->validate($this->token($key, 'k1', ['aud' => ['account', 'other']]), ['gc2']));
+    }
+
+    public function testNonStringAzpOrAudIsRefused(): void
+    {
+        $key = $this->serveOneKey();
+        $this->assertInvalid(fn() => $this->validator->validate($this->token($key, 'k1', ['azp' => ['gc2']]), ['gc2']));
+        $this->assertInvalid(fn() => $this->validator->validate($this->token($key, 'k1', ['azp' => 5]), ['gc2']));
+        $this->assertInvalid(fn() => $this->validator->validate($this->token($key, 'k1', ['aud' => [['gc2'], 'gc2']]), ['gc2']));
+        $this->assertInvalid(fn() => $this->validator->validate($this->token($key, 'k1', ['aud' => 7]), ['gc2']));
+    }
+
+    public function testKeySetWithoutKeysIsAProviderErrorAndNotCached(): void
+    {
+        [$key, $jwk] = $this->makeKey('k1');
+        $this->mock->append($this->meta(), $this->json(['something' => 'else']));
+        try {
+            $this->validator->validate($this->token($key, 'k1'), ['gc2']);
+            $this->fail('Expected PROVIDER_UNAVAILABLE');
+        } catch (GC2Exception $e) {
+            $this->assertSame('PROVIDER_UNAVAILABLE', $e->getErrorCode());
+            $this->assertSame(502, $e->getCode());
+        }
+        // The next validation fetches the key set again.
+        $this->mock->append($this->json(['keys' => [$jwk]]));
+        $claims = $this->validator->validate($this->token($key, 'k1'), ['gc2']);
+        $this->assertSame('gc2', $claims->aud);
+        $this->assertCount(0, $this->mock);
+    }
+
+    public function testAnUnparseableEntryDoesNotBreakTheOthers(): void
+    {
+        [$key, $jwk] = $this->makeKey('k1');
+        $unsupported = ['kty' => 'EC', 'kid' => 'ec1', 'alg' => 'ES512', 'crv' => 'P-521', 'x' => 'AA', 'y' => 'AA', 'use' => 'sig'];
+        $enc = ['kty' => 'RSA', 'kid' => 'enc1', 'alg' => 'RSA-OAEP', 'use' => 'enc', 'n' => 'AA', 'e' => 'AQAB'];
+        $this->mock->append($this->meta(), $this->json(['keys' => [$unsupported, $enc, $jwk]]));
+        $claims = $this->validator->validate($this->token($key, 'k1'), ['gc2']);
+        $this->assertSame('gc2', $claims->aud);
+    }
+
+    public function testANonArrayCacheEntryIsACacheMiss(): void
+    {
+        foreach (['openid_meta_', 'openid_jwks_'] as $prefix) {
+            $item = Cache::getItem($prefix . md5($this->config->metaDataUri));
+            $item->set('not an array')->expiresAfter(60);
+            Cache::save($item);
+        }
+        $key = $this->serveOneKey();
+        $claims = $this->validator->validate($this->token($key, 'k1'), ['gc2']);
+        $this->assertSame('gc2', $claims->aud);
+        $this->assertCount(0, $this->mock);
     }
 
     public function testRejectsWrongSignature(): void
