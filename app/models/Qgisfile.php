@@ -96,7 +96,7 @@ class Qgisfile extends Model
           <projectlayers>
             <maplayer type="vector" geometry="%3$s" wkbType="%3$s" labelsEnabled="1" minScale="1000000000">
               <id>%1$s.%2$s</id>
-              <datasource>dbname="%4$s" host=%5$s port=%6$s user="%11$s" password="%12$s" key="%7$s" srid=%8$s type=%3$s checkPrimaryKeyUnicity="0" table="%1$s"."%2$s" (%9$s) sql=</datasource>
+              <datasource>dbname="%4$s" host=%5$s port=%6$s user="%11$s" password="%12$s" key="%7$s" srid=%8$s type=%3$s estimatedmetadata=true checkPrimaryKeyUnicity="0" table="%1$s"."%2$s" (%9$s) sql=</datasource>
               <layername>%1$s.%2$s</layername>
               <provider encoding="">postgres</provider>
               <srs>
