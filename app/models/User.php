@@ -211,16 +211,19 @@ class User extends Model
         $userId = Model::toAscii(str:$name, replace: NULL, delimiter: "_", skipEmail: !empty($data['subuser']));
 
         // Check if such user identifier already exists
-        $res = $this->execQuery("SELECT COUNT(*) AS count FROM users WHERE screenname = '$userId'");
+        $res = $this->prepare("SELECT COUNT(*) AS count FROM users WHERE screenname = :userId");
+        $this->execute($res, [":userId" => $userId]);
         $result = $this->fetchRow($res);
         if ($result['count'] > 0) {
             if (!empty($data['subuser'])) {
-                $res = $this->execQuery("SELECT COUNT(*) AS count FROM users WHERE screenname = '" . $userId . "' AND parentdb = '" . $parentDb . "'");
+                $res = $this->prepare("SELECT COUNT(*) AS count FROM users WHERE screenname = :userId AND parentdb = :parentDb");
+                $this->execute($res, [":userId" => $userId, ":parentDb" => $parentDb ?? ""]);
                 $result = $this->fetchRow($res);
                 if ($result['count'] > 0) {
                     throw new GC2Exception("User identifier $userId already exists for parent database " . $parentDb, 400, null, 'SUB_USER_ALREADY_EXISTS');
                 }
-                $res = $this->execQuery("SELECT COUNT(*) AS count FROM users WHERE screenname = '" . $userId . "' AND parentdb ISNULL");
+                $res = $this->prepare("SELECT COUNT(*) AS count FROM users WHERE screenname = :userId AND parentdb ISNULL");
+                $this->execute($res, [":userId" => $userId]);
                 $result = $this->fetchRow($res);
                 if ($result['count'] > 0) {
                     throw new GC2Exception("User identifier $userId already exists as database", 400, null, 'PARENT_USER_EXISTS_WITH_NAME');
@@ -234,12 +237,12 @@ class User extends Model
         // Check if such email already exists in the database - there cannot be two super-user with the same email,
         // but there can be tow sub-users with the same email in different databases
         if (empty($parentDb)) {
-            $sql = "SELECT COUNT(*) AS count FROM users WHERE email = '$email'";
+            $res = $this->prepare("SELECT COUNT(*) AS count FROM users WHERE email = :email");
+            $this->execute($res, [":email" => $email]);
         } else {
-            $sql = "SELECT COUNT(*) AS count FROM users WHERE (email = '$email' AND parentdb = '$parentDb') OR (email = '$email' AND parentdb ISNULL)";
+            $res = $this->prepare("SELECT COUNT(*) AS count FROM users WHERE (email = :email AND parentdb = :parentDb) OR (email = :email AND parentdb ISNULL)");
+            $this->execute($res, [":email" => $email, ":parentDb" => $parentDb]);
         }
-
-        $res = $this->execQuery($sql);
         $result = $this->fetchRow($res);
         if ($result['count'] > 0) {
             throw new GC2Exception("Email $email already exists", 400, null, 'EMAIL_ALREADY_EXISTS');
@@ -342,7 +345,8 @@ class User extends Model
         // Check if such an email already exists
         $email = null;
         if (isset($data["email"])) {
-            $res = $this->execQuery("SELECT COUNT(*) AS count FROM users WHERE email = '" . $data["email"] . "' AND screenname <> '" . $user . "'");
+            $res = $this->prepare("SELECT COUNT(*) AS count FROM users WHERE email = :email AND screenname <> :user");
+            $this->execute($res, [":email" => $data["email"], ":user" => $user ?? ""]);
             $result = $this->fetchRow($res);
             if ($result['count'] > 0) {
                 throw new Exception("Email " . $data["email"] . " already exists");

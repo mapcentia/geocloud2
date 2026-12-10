@@ -231,6 +231,33 @@ class OpenIdTokenExchangeApiCest
         $this->seeError($I, $body, 'invalid_grant');
     }
 
+    public function shouldTreatQuotesInClaimsAsData(ApiTester $I, Scenario $scenario): void
+    {
+        $this->skipUnlessConfigured($I, $scenario);
+        $claims = $this->kcUser(['preferred_username' => "o'brien@example.com", 'email' => "o'brien@example.com"]);
+        $first = $this->exchange($I, $claims, ['database' => $this->db]);
+        $I->assertDoesNotMatchRegularExpression('/SQLSTATE|syntax error/i', $I->grabResponse());
+        // Either a clean refusal (400 invalid_grant, never a 500) or a user that is found again.
+        if (!isset($first['access_token'])) {
+            $this->seeError($I, $first, 'invalid_grant');
+            return;
+        }
+        $I->seeResponseCodeIs(HttpCode::CREATED);
+        $second = $this->exchange($I, $claims, ['database' => $this->db]);
+        $I->seeResponseCodeIs(HttpCode::CREATED);
+        $uid = self::claims($first['access_token'])['uid'];
+        $I->assertSame($uid, self::claims($second['access_token'])['uid']);
+        $I->assertSame(1, count(array_keys($this->subUsers($I), $uid)));
+    }
+
+    public function shouldRefuseInvalidEmailClaim(ApiTester $I, Scenario $scenario): void
+    {
+        $this->skipUnlessConfigured($I, $scenario);
+        $body = $this->exchange($I, $this->kcUser(['preferred_username' => 'kc_bad_email', 'email' => "x' OR '1'='1"]), ['database' => $this->db]);
+        $this->seeError($I, $body, 'invalid_grant');
+        $I->assertDoesNotMatchRegularExpression('/SQLSTATE|syntax error/i', $I->grabResponse());
+    }
+
     public function shouldRefreshKeepingClaims(ApiTester $I, Scenario $scenario): void
     {
         $this->skipUnlessConfigured($I, $scenario);

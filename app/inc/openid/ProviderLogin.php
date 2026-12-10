@@ -110,6 +110,9 @@ final class ProviderLogin
         if ($email === null) {
             throw new GC2Exception('The provider token has no email, which is needed to create the user', 400, null, 'INVALID_PROVIDER_TOKEN');
         }
+        if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            throw new GC2Exception('The email claim of the provider token is not a valid e-mail address', 400, null, 'INVALID_PROVIDER_TOKEN');
+        }
         try {
             $user->createUser([
                 'name' => $name,
