@@ -58,11 +58,11 @@ class DeviceFlowApiCest
         return $codes;
     }
 
-    private function poll(ApiTester $I, string $deviceCode): array
+    private function poll(ApiTester $I, string $deviceCode, string $grantType = 'device_code'): array
     {
         $I->haveHttpHeader('Content-Type', 'application/json');
         $I->sendPOST('/api/v4/oauth', json_encode([
-            'grant_type' => 'device_code', 'device_code' => $deviceCode, 'client_id' => 'gc2-cli',
+            'grant_type' => $grantType, 'device_code' => $deviceCode, 'client_id' => 'gc2-cli',
         ]));
         return json_decode($I->grabResponse(), true);
     }
@@ -113,6 +113,22 @@ class DeviceFlowApiCest
         $I->sendGET('/api/v4/users/' . $this->userId);
         $I->deleteHeader('Authorization');
         $I->seeResponseCodeIs(HttpCode::OK);
+    }
+
+    // The grant has two names: the one RFC 8628 gives it, and the short one GC2 started with.
+    public function shouldTakeTheGrantNameOfTheStandard(ApiTester $I)
+    {
+        $urn = 'urn:ietf:params:oauth:grant-type:device_code';
+        $codes = $this->startDeviceFlow($I);
+        $I->assertSame('authorization_pending', $this->poll($I, $codes['device_code'], $urn)['error'] ?? null);
+        $this->approve($I, $codes['user_code'], $this->startSession($I));
+        $I->assertNotEmpty($this->poll($I, $codes['device_code'], $urn)['access_token'] ?? null);
+        $I->seeResponseCodeIs(HttpCode::CREATED);
+
+        // The device code is still required under that name
+        $I->haveHttpHeader('Content-Type', 'application/json');
+        $I->sendPOST('/api/v4/oauth', json_encode(['grant_type' => $urn, 'client_id' => 'gc2-cli']));
+        $I->seeResponseCodeIs(HttpCode::BAD_REQUEST);
     }
 
     // The device code works once.

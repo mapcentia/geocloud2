@@ -51,9 +51,9 @@ use Symfony\Component\Validator\Constraints as Assert;
         new OA\Property(
             property: "grant_type",
             title: "OAuth grant type",
-            description: "OAuth grant type to use.",
+            description: "OAuth grant type to use. The device grant is `urn:ietf:params:oauth:grant-type:device_code` (RFC 8628); the short name `device_code` is accepted too.",
             type: "string",
-            enum: ["password", "authorization_code", "refresh_token", "device_code", "urn:ietf:params:oauth:grant-type:token-exchange"],
+            enum: ["password", "authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code", "device_code", "urn:ietf:params:oauth:grant-type:token-exchange"],
             example: "password",
         ),
         new OA\Property(
@@ -410,7 +410,7 @@ class Oauth extends AbstractApi
 
         }
         // Device code grant
-        if ($data['grant_type'] == GrantType::DEVICE_CODE->value) {
+        if (in_array($data['grant_type'], [GrantType::DEVICE_CODE->value, GrantType::DEVICE_CODE_URN], true)) {
             try {
                 $user = Jwt::checkDeviceCode($data['device_code']);
             } catch (GC2Exception $e) {
@@ -645,7 +645,7 @@ class Oauth extends AbstractApi
         $collection = new Assert\Collection([]);
         $collection->fields['grant_type'] = new Assert\Optional([
             new Assert\NotBlank(),
-            new Assert\Choice(choices: ['password', 'authorization_code', 'refresh_token', 'device_code', GrantType::TOKEN_EXCHANGE->value]),
+            new Assert\Choice(choices: ['password', 'authorization_code', 'refresh_token', 'device_code', GrantType::DEVICE_CODE_URN, GrantType::TOKEN_EXCHANGE->value]),
         ]);
         $collection->fields['client_id'] = new Assert\Required([
             new Assert\NotBlank()
@@ -689,7 +689,7 @@ class Oauth extends AbstractApi
                 new Assert\NotBlank()
             ]);
 
-        } elseif ($type == 'device_code') {
+        } elseif ($type == 'device_code' || $type == GrantType::DEVICE_CODE_URN) {
             $collection->fields['client_id'] = new Assert\Required([
                 new Assert\NotBlank()
             ]);
