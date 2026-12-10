@@ -1,7 +1,8 @@
 # OpenID provider login for v4 — design
 
 Date: 2026-12-09
-Status: draft, not implemented
+Status: implemented on `feat/openid-login-v4` (see "Deviations"). User
+documentation: `docs/pages/advanced/openid.rst`.
 
 ## Intent
 
@@ -37,7 +38,19 @@ ownership and privileges are bound.
 - When a claim matches, the claims govern, as in v2: the sub-user's layer
   privileges and user group are reset and set from the claims at every login.
 - When **no** claim matches, the sub-user is left unchanged, as in v2. Rights
-  can therefore still be set directly in GC2 for such users.
+  can therefore still be set directly in GC2 for such users. In short: a
+  `claim_acl.json` match replaces rights set by hand in GC2; no match leaves
+  the sub-user as it is.
+- Sub-users are matched as in the v2 login: an e-mail-shaped
+  `preferred_username` is matched against the e-mail of the database's
+  sub-users, otherwise against the user name. `email_verified` is not checked.
+  The provider realm must therefore control user names and e-mails (no free
+  self-registration, user names and e-mails not editable by the users);
+  otherwise a provider user could be matched to an existing GC2 sub-user with
+  the same name or e-mail. The user documentation states this as a requirement
+  for the administrator. (Decided 2026-12-10.)
+- Matching on the provider's `sub`, stored on the user row, is to be built
+  later (decided 2026-12-10); see "Follow-ups".
 - Geofence rules from claims (`__rules`) are not part of this.
 - `properties` come from a provider claim named `gc2_properties`.
 - A GC2 refresh token is not re-checked against the provider or the users
@@ -333,4 +346,74 @@ the password form) are answered under "Decisions made by the owner".
 
 ## Deviations
 
-None yet.
+Made during implementation, each with its reason.
+
+- **JWKS refetch is throttled.** For an unknown key id the key set is fetched
+  again at most once per 60 seconds per metadata address; within that window a
+  token with an unknown key id is refused without a fetch. Reason: tokens with
+  random key ids must not make every request hit the provider. Cost: after a
+  key rotation, tokens signed with the new key can be refused for up to 60 s.
+  The key id is read from the token header before the key set is consulted.
+- **A provider token without `exp` is refused.** Reason: the JWT library only
+  checks `exp` when present, so such a token would never expire.
+- **Stub issuer keys are reused in the tests.** The stub's key pair and key id
+  are generated once under `app/tmp/openid-stub/` and reused by every run and
+  Cest, not generated per run as "Testing" says. Reason: the 60 s refetch
+  cooldown would refuse the new key id of a second run within a minute. Key
+  rotation is covered by the unit tests.
+- **Group memberships are computed exactly as in v2.** A matching key without
+  `__membership` clears the groups; the groups are the merged `__membership`
+  lists of all matching keys. The plan's first unit test expected otherwise;
+  the spec's "as in v2" won.
+- **Sub-user lookup order.** When `preferred_username` is e-mail-shaped, the
+  sub-user is looked up by e-mail first and, if not found, by the screen name
+  that `User::createUser()` derives from the name; otherwise by that screen
+  name only (both with `parentdb` = database). v2 looks up either by e-mail or
+  by the raw name. Reason: a sub-user that a first login created from an
+  e-mail-shaped or rewritten name must be found again at the next login.
+- **Exchange when the provider is unreachable.** The grant answers `502` with
+  `"error": "temporarily_unavailable"` when the provider's metadata or key set
+  cannot be fetched (the spec listed only `invalid_grant`, `invalid_client`
+  and `unsupported_grant_type`). `unsupported_grant_type` (no `openIdConfig`)
+  is answered with 400. `invalid_grant` also covers errors from finding or
+  creating the user.
+- **`Auth.php` and `Device.php` were not changed.** Only `Signin.php` renders
+  the sign-in template; it computes the provider label on the server and
+  passes it last, so a posted value cannot replace it. The device flow shows
+  the same page through `Signin`.
+- **The OpenID endpoints empty the session only when this browser started a
+  provider login.** `/openid/callback` without a stored state and
+  `/openid/choose` without pending claims answer with a message and leave the
+  session alone. Reason: a request that is not part of a login must not sign
+  the browser out.
+- **Sign-out route** is `signout/(done)` (action form), not `signout/[action]`,
+  so `/signout` dispatches to `get_index` and `/signout/done` to `get_done` in
+  one controller.
+- **Sign-out when the metadata cannot be fetched**: the user is signed out of
+  GC2 only. `logoutUri` is used when the metadata has no
+  `end_session_endpoint`, not on an outage.
+- Along the way the user model's and database model's queries on the
+  user-creation path were changed to bound parameters and quoted identifiers.
+
+## Follow-ups
+
+- Match sub-users on the provider's `sub`, stored on the user row, instead of
+  (or before) `preferred_username` / e-mail (decided 2026-12-10, to be built
+  later). Sub-users created by the v2 login must still be found.
+
+## Not verified
+
+- No round trip against a real Keycloak; all Cests run against the stub
+  issuer.
+- Behaviour without `openIdConfig` was not run (the local test block cannot be
+  switched off); only the unchanged template branch and code reading.
+- The metadata-outage and `logoutUri` paths of sign-out were read, not run.
+- `aclFor → apply` with a real `claim_acl.json` entry was not run end to end
+  over HTTP; the decision logic (`plan`) and `apply` are unit tested.
+
+## Known limitations
+
+- Pending choice-page claims do not expire before the session does.
+- `POST /openid/choose` has no anti-forgery token.
+- `/openid/start` ends an existing GC2 session in that browser.
+- The session id is not renewed at sign-in (as for all GC2 sign-ins).
