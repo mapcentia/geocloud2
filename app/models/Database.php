@@ -253,43 +253,42 @@ class Database extends Model
     public function changeOwner(string $db, string $newOwner): void
     {
         $model = new Model(connection: new Connection(database: $db));
-        $model->withTransaction(function () use ($model, $db, $newOwner) {
+        $owner = self::quoteIdentifier($newOwner);
+        $model->withTransaction(function () use ($model, $db, $owner) {
             //Database
-            $model->execQuery("ALTER DATABASE $db OWNER TO $newOwner");
+            $model->execQuery("ALTER DATABASE " . self::quoteIdentifier($db) . " OWNER TO $owner");
 
             // Schema
-            $res = $model->execQuery("SELECT schema_name FROM information_schema.schemata WHERE schema_name NOT LIKE 'pg_%' AND schema_name<>'information_schema'");
+            $res = $model->execQuery("SELECT quote_ident(schema_name) AS schema_name FROM information_schema.schemata WHERE schema_name NOT LIKE 'pg_%' AND schema_name<>'information_schema'");
             $rows1 = $model->fetchAll($res);
 
             // tables
-            $sql = "SELECT '\"'||schemaname||'\".\"'||tablename||'\"' AS \"table\" FROM pg_tables WHERE schemaname NOT LIKE 'pg_%' AND schemaname<>'information_schema'";
-            $model->execQuery($sql);
+            $sql = "SELECT quote_ident(schemaname)||'.'||quote_ident(tablename) AS \"table\" FROM pg_tables WHERE schemaname NOT LIKE 'pg_%' AND schemaname<>'information_schema'";
             $res = $model->execQuery($sql);
             $rows2 = $model->fetchAll($res);
 
-            $sql = "SELECT '\"'||table_schema||'\".\"'||table_name||'\"' AS \"table\" FROM information_schema.views WHERE table_schema NOT LIKE 'pg_%' AND table_schema<>'information_schema'";
+            $sql = "SELECT quote_ident(table_schema)||'.'||quote_ident(table_name) AS \"table\" FROM information_schema.views WHERE table_schema NOT LIKE 'pg_%' AND table_schema<>'information_schema'";
             $res = $model->execQuery($sql);
             $rows3 = $model->fetchAll($res);
 
-            $sql = "SELECT '\"'||sequence_schema||'\".\"'||sequence_name||'\"' AS \"table\" FROM information_schema.sequences WHERE sequence_schema NOT LIKE 'pg_%' AND sequence_schema<>'information_schema'";
+            $sql = "SELECT quote_ident(sequence_schema)||'.'||quote_ident(sequence_name) AS \"table\" FROM information_schema.sequences WHERE sequence_schema NOT LIKE 'pg_%' AND sequence_schema<>'information_schema'";
             $res = $model->execQuery($sql);
             $rows4 = $model->fetchAll($res);
 
             foreach ($rows1 as $row) {
-                $model->execQuery("ALTER SCHEMA {$row["schema_name"]} OWNER TO $newOwner");
+                $model->execQuery("ALTER SCHEMA {$row["schema_name"]} OWNER TO $owner");
             }
             foreach ($rows1 as $row) {
-                $model->execQuery("GRANT USAGE ON SCHEMA {$row["schema_name"]} TO $newOwner");
+                $model->execQuery("GRANT USAGE ON SCHEMA {$row["schema_name"]} TO $owner");
             }
             foreach ($rows2 as $row) {
-                $model->execQuery("ALTER TABLE {$row["table"]} OWNER TO $newOwner");
+                $model->execQuery("ALTER TABLE {$row["table"]} OWNER TO $owner");
             }
             foreach ($rows3 as $row) {
-                $model->execQuery("ALTER TABLE {$row["table"]} OWNER TO $newOwner");
+                $model->execQuery("ALTER TABLE {$row["table"]} OWNER TO $owner");
             }
             foreach ($rows4 as $row) {
-                $model->execQuery($sql);
-                $sql = "ALTER TABLE {$row["table"]} OWNER TO $newOwner";
+                $model->execQuery("ALTER TABLE {$row["table"]} OWNER TO $owner");
             }
         });
     }
