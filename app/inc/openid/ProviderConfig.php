@@ -15,7 +15,10 @@ use app\conf\App;
 final readonly class ProviderConfig
 {
     /**
+     * @param string $clientId the client the browser-side v2 login uses (public at the provider)
+     * @param string|null $clientSecret secret of the broker client
      * @param string[] $trustedClientIds further provider clients whose tokens the token-exchange grant accepts
+     * @param string $brokerClientId the client GC2's own sign-in page uses; the same as $clientId unless configured
      */
     public function __construct(
         public string  $clientId,
@@ -25,9 +28,13 @@ final readonly class ProviderConfig
         public string  $label = 'OpenID',
         public array   $trustedClientIds = [],
         public ?string $logoutUri = null,
+        string         $brokerClientId = '',
     )
     {
+        $this->brokerClientId = $brokerClientId !== '' ? $brokerClientId : $clientId;
     }
+
+    public string $brokerClientId;
 
     /**
      * @param array|null $param defaults to App::$param
@@ -47,6 +54,7 @@ final readonly class ProviderConfig
             label: !empty($c['label']) ? (string)$c['label'] : 'OpenID',
             trustedClientIds: array_values(array_map('strval', (array)($c['trustedClientIds'] ?? []))),
             logoutUri: !empty($c['logoutUri']) ? (string)$c['logoutUri'] : null,
+            brokerClientId: !empty($c['brokerClientId']) ? (string)$c['brokerClientId'] : '',
         );
     }
 
@@ -59,6 +67,6 @@ final readonly class ProviderConfig
     /** @return string[] provider clients whose tokens may be exchanged */
     public function exchangeClients(): array
     {
-        return [$this->clientId, ...$this->trustedClientIds];
+        return array_values(array_unique([$this->clientId, $this->brokerClientId, ...$this->trustedClientIds]));
     }
 }

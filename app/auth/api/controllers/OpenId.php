@@ -97,7 +97,7 @@ class OpenId extends AbstractApi
 
         $params = http_build_query([
             'response_type' => 'code',
-            'client_id' => $config->clientId,
+            'client_id' => $config->brokerClientId,
             'redirect_uri' => self::callbackUrl(),
             'scope' => $config->scope,
             'state' => $state,
@@ -152,7 +152,7 @@ class OpenId extends AbstractApi
             try {
                 $res = $http->request('POST', $tokenEndpoint, ['form_params' => [
                     'grant_type' => 'authorization_code',
-                    'client_id' => $config->clientId,
+                    'client_id' => $config->brokerClientId,
                     'client_secret' => $config->clientSecret,
                     'code' => $code,
                     'redirect_uri' => self::callbackUrl(),
@@ -166,7 +166,7 @@ class OpenId extends AbstractApi
             if (!is_string($idToken) || $idToken === '') {
                 return $this->abandon('The OpenID provider answered without an ID token');
             }
-            $claims = new ProviderClaims($validator->validate($idToken, [$config->clientId], $nonce));
+            $claims = new ProviderClaims($validator->validate($idToken, [$config->brokerClientId], $nonce));
         } catch (Throwable $e) {
             return $this->fail($e);
         }

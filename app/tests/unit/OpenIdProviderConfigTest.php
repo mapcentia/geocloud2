@@ -31,4 +31,22 @@ class OpenIdProviderConfigTest extends Unit
         $this->assertTrue($c->canBroker());
         $this->assertSame(['gc2', 'portal'], $c->exchangeClients());
     }
+
+    public function testBrokerClientDefaultsToTheClientId(): void
+    {
+        $c = ProviderConfig::fromApp(['openIdConfig' => ['clientId' => 'gc2', 'metaDataUri' => 'x', 'clientSecret' => 's']]);
+        $this->assertSame('gc2', $c->brokerClientId);
+        $this->assertSame(['gc2'], $c->exchangeClients());
+    }
+
+    public function testASeparateBrokerClientLeavesTheClientIdAlone(): void
+    {
+        $c = ProviderConfig::fromApp(['openIdConfig' => [
+            'clientId' => 'gc2', 'brokerClientId' => 'gc2-broker', 'metaDataUri' => 'x', 'clientSecret' => 's', 'trustedClientIds' => ['vidi', 'gc2'],
+        ]]);
+        $this->assertSame('gc2', $c->clientId);
+        $this->assertSame('gc2-broker', $c->brokerClientId);
+        $this->assertTrue($c->canBroker());
+        $this->assertSame(['gc2', 'gc2-broker', 'vidi'], $c->exchangeClients());
+    }
 }

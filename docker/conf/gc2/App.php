@@ -242,6 +242,10 @@ class App
         // "openIdConfig" => [
         //     "clientId" => "gc2",                      // client id registered at the provider
         //     "clientSecret" => "change-me",            // server only. When set, the provider button is shown on the sign-in page
+        //     // Optional: a separate, confidential provider client for GC2's own sign-in page.
+        //     // "clientSecret" is then its secret, and "clientId" can stay a public client
+        //     // for logins that run in the browser. Defaults to "clientId".
+        //     "brokerClientId" => "gc2-broker",
         //     "label" => "OpenID",                      // text of the sign-in button (default "OpenID")
         //     "metaDataUri" => "https://idp.example.com/realms/example/.well-known/openid-configuration",
         //     "scope" => "openid email profile",        // default
@@ -251,7 +255,7 @@ class App
         //     "host" => "https://gc2.example.com",
         //     "redirectUris" => ["https://gc2.example.com/auth/callback"],
         //     // Further provider clients whose tokens the token-exchange grant accepts.
-        //     // Without it only "clientId" is accepted.
+        //     // Without it only "clientId" and "brokerClientId" are accepted.
         //     "trustedClientIds" => ["portal"],
         // ],
 

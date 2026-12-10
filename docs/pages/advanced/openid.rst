@@ -57,8 +57,17 @@ en udkommenteret skabelon i ``docker/conf/gc2/App.php``.
         Påkrævet. GC2 henter udbyderens adresser, udsteder (``issuer``) og
         nøgler herfra. Metadata og nøgler gemmes i en time.
     * - ``clientSecret``
-      - Klientens hemmelighed. Kun på serveren; den udstilles aldrig. Når den
-        er sat, viser login-siden udbyderens knap.
+      - Hemmeligheden for den klient, GC2's login-side bruger. Kun på
+        serveren; den udstilles aldrig. Når den er sat, viser login-siden
+        udbyderens knap.
+    * - ``brokerClientId``
+      - Valgfri. En særskilt, fortrolig klient hos udbyderen til GC2's
+        login-side; ``clientSecret`` er så dens hemmelighed. Uden den bruges
+        ``clientId``. Brug den, når ``clientId`` skal blive ved med at være en
+        offentlig klient, fordi klienter i browseren selv logger ind hos
+        udbyderen med den: en fortrolig klient kan ikke bruges fra browseren.
+        De to adresser nedenfor registreres på denne klient, og den skal
+        udstede de samme claims som ``clientId``.
     * - ``label``
       - Teksten på knappen: "Continue with <label>". Standard ``OpenID``.
     * - ``scope``
@@ -68,7 +77,8 @@ en udkommenteret skabelon i ``docker/conf/gc2/App.php``.
         ikke har et ``end_session_endpoint``.
     * - ``trustedClientIds``
       - Valgfri liste over andre klienter hos udbyderen, hvis tokens må byttes
-        med token exchange. Uden den godtages kun tokens til ``clientId``.
+        med token exchange. Uden den godtages kun tokens til ``clientId`` og
+        ``brokerClientId``.
     * - ``authUri``, ``tokenUri``, ``host``, ``redirectUris``
       - Bruges af klienter, der selv logger ind hos udbyderen. De udstilles
         sammen med ``clientId``, ``metaDataUri``, ``scope`` og ``logoutUri`` i
@@ -228,7 +238,8 @@ det til GC2-tokens (RFC 8693). Der startes ingen session.
 * ``subject_token_type`` er ``urn:ietf:params:oauth:token-type:id_token``
   eller ``urn:ietf:params:oauth:token-type:access_token``. Begge valideres
   ens: signatur, ``exp`` (påkrævet), ``iss`` mod udbyderens ``issuer``, og at
-  tokenet er udstedt til ``clientId`` eller en af ``trustedClientIds``. Har
+  tokenet er udstedt til ``clientId``, ``brokerClientId`` eller en af
+  ``trustedClientIds``. Har
   tokenet et ``azp``, skal det være en af disse klienter; kun når ``azp``
   mangler, bruges ``aud`` (en streng eller en liste).
 * Tokenets header skal have et ``kid``, som findes blandt udbyderens nøgler

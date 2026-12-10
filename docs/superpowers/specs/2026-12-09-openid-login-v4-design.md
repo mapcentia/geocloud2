@@ -303,7 +303,8 @@ the provider login builds on that.
 | `clientId`, `metaDataUri`, `scope`, `authUri`, `tokenUri`, `logoutUri`, `host`, `redirectUris` | existing | as today; still exposed by `/api/v4/options` |
 | `clientSecret` | new, server only | brokering; its presence turns the button on |
 | `label` | new | button text, default "OpenID" |
-| `trustedClientIds` | new, optional | list of further provider clients whose tokens the exchange accepts; without it only `clientId` |
+| `brokerClientId` | new, optional | a separate confidential provider client for GC2's own sign-in page; `clientSecret` is its secret; defaults to `clientId` |
+| `trustedClientIds` | new, optional | list of further provider clients whose tokens the exchange accepts; without it only `clientId` and `brokerClientId` |
 
 `app/conf/claim_acl.json` is unchanged in place and shape.
 
@@ -421,6 +422,13 @@ Made during implementation, each with its reason.
 - Along the way the user model's and database model's queries on the
   user-creation path were changed to bound parameters and quoted identifiers.
 
+- **Separate broker client (owner decision 2026-12-10).** The browser-side
+  v2 login needs `clientId` to be a public client at the provider, while
+  brokering needs a confidential one. `brokerClientId` names the client the
+  sign-in page uses (authorization request, code exchange, ID token audience);
+  `clientId` is left to the browser-side login and `/api/v4/options`. Found in
+  the first run against a real Keycloak.
+
 ## Follow-ups
 
 - Match sub-users on the provider's `sub`, stored on the user row, instead of
@@ -429,8 +437,10 @@ Made during implementation, each with its reason.
 
 ## Not verified
 
-- No round trip against a real Keycloak; all Cests run against the stub
-  issuer.
+- No automated round trip against a real Keycloak; all Cests run against the
+  stub issuer. The owner signed in through the broker against a local Keycloak
+  on 2026-12-10 (start, callback and code issue worked); token exchange and
+  sign-out were not tried there.
 - Behaviour without `openIdConfig` was not run (the local test block cannot be
   switched off); only the unchanged template branch and code reading.
 - The metadata-outage and `logoutUri` paths of sign-out were read, not run.
