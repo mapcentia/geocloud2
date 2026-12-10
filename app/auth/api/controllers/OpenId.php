@@ -114,6 +114,8 @@ class OpenId extends AbstractApi
      */
     public function get_callback(): Response
     {
+        // Only a sign-in this browser started may be ended here; anything else leaves the session alone.
+        $attempt = array_key_exists('openid_state', $_SESSION);
         $expectedState = $_SESSION['openid_state'] ?? null;
         $nonce = $_SESSION['openid_nonce'] ?? null;
         $verifier = $_SESSION['openid_verifier'] ?? null;
@@ -122,7 +124,10 @@ class OpenId extends AbstractApi
 
         $config = self::brokerConfig();
         if ($config === null) {
-            return $this->abandon('OpenID sign-in is not configured on the server');
+            return $this->message('OpenID sign-in is not configured on the server');
+        }
+        if (!$attempt) {
+            return $this->message('Invalid OAuth state');
         }
         $state = self::query('state');
         if (!is_string($expectedState) || $state === null || !hash_equals($expectedState, $state)
@@ -198,13 +203,17 @@ class OpenId extends AbstractApi
      */
     public function post_choose(): Response
     {
-        $pending = $_SESSION['openid_claims'] ?? null;
+        if (self::brokerConfig() === null) {
+            return $this->message('OpenID sign-in is not configured on the server');
+        }
+        // Only a sign-in this browser left waiting may be ended here; anything else leaves the session alone.
+        if (!array_key_exists('openid_claims', $_SESSION)) {
+            return $this->message('No sign-in is waiting for a choice. Please sign in again');
+        }
+        $pending = $_SESSION['openid_claims'];
         $idToken = $_SESSION['openid_id_token'] ?? null;
         unset($_SESSION['openid_claims']);
 
-        if (self::brokerConfig() === null) {
-            return $this->abandon('OpenID sign-in is not configured on the server');
-        }
         $claims = is_string($pending) ? json_decode($pending) : null;
         if (!$claims instanceof stdClass || !is_string($idToken) || $idToken === '') {
             return $this->abandon('No sign-in is waiting for a choice. Please sign in again');

@@ -116,6 +116,25 @@ class OpenIdBrokerApiCest
         $I->dontSeeHttpHeader('Location');
     }
 
+    /** /auth in the current browser session answers with a code, i.e. somebody is signed in. */
+    private function seeSignedIn(ApiTester $I): void
+    {
+        $I->stopFollowingRedirects();
+        $I->sendGET('/auth', ['client_id' => self::CLIENT, 'response_type' => 'code']);
+        $location = $I->grabHttpHeader('Location') ?: html_entity_decode($I->grabResponse());
+        $I->assertSame(1, preg_match('/[?&]code=/', (string)$location), 'the session should still be signed in');
+    }
+
+    /** A session signed in with the password, as the other sign-in paths make it. */
+    private function passwordSession(ApiTester $I): void
+    {
+        $I->resetCookies();
+        $I->haveHttpHeader('Content-Type', 'application/json');
+        $I->sendPOST('/api/v2/session/start', json_encode(['user' => $this->db, 'password' => $this->password, 'schema' => 'public']));
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $this->seeSignedIn($I);
+    }
+
     /** Runs start + callback without parentdb up to the choice page. */
     private function pendingChoice(ApiTester $I, array $claims): void
     {
@@ -266,12 +285,12 @@ class OpenIdBrokerApiCest
         $params = $this->start($I, $this->authQuery());
         $this->callback($I, $params, $this->brokerUser());
         $I->seeResponseCodeIs(HttpCode::FOUND);
-        // The same answer again, in the same browser session and in a fresh one.
+        // The same answer again, in the same browser session and in a fresh one. In the same session it
+        // is refused and changes nothing: the session stays the one of the completed sign-in.
         $this->callback($I, $params, $this->brokerUser());
         $I->seeResponseCodeIs(HttpCode::OK);
         $I->seeResponseContains('Invalid OAuth state');
         $I->dontSeeHttpHeader('Location');
-        $this->seeNotSignedIn($I);
 
         $I->resetCookies();
         $this->callback($I, $this->happyState ?? $params, $this->brokerUser());
@@ -352,6 +371,29 @@ class OpenIdBrokerApiCest
         $I->dontSeeHttpHeader('Location');
         $I->seeResponseContains('No sign-in is waiting for a choice');
         $this->seeNotSignedIn($I);
+    }
+
+    public function shouldNotSignOutOnACallbackWithoutAnAttempt(ApiTester $I, Scenario $scenario): void
+    {
+        $this->skipUnlessConfigured($I, $scenario);
+        $this->passwordSession($I);
+        $I->stopFollowingRedirects();
+        $I->sendGET('/openid/callback', ['code' => 'x', 'state' => 'bogus']);
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $I->seeResponseContains('Invalid OAuth state');
+        $I->dontSeeHttpHeader('Location');
+        $this->seeSignedIn($I);
+    }
+
+    public function shouldNotSignOutOnAChoiceWithoutAPendingLogin(ApiTester $I, Scenario $scenario): void
+    {
+        $this->skipUnlessConfigured($I, $scenario);
+        $this->passwordSession($I);
+        $this->choose($I, $this->db, '1');
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $I->seeResponseContains('No sign-in is waiting for a choice');
+        $I->dontSeeHttpHeader('Location');
+        $this->seeSignedIn($I);
     }
 
     public function shouldAskForDatabaseWhenClaimIsAny(ApiTester $I, Scenario $scenario): void
