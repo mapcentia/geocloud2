@@ -134,11 +134,12 @@ class Setting extends Model
         }
         if (App::$param["encryptSettings"]) {
             $pubKey = file_get_contents(App::$param["path"] . "app/conf/public.key");
-            $sql = "UPDATE settings.viewer SET viewer=pgp_pub_encrypt('" . json_encode($arr) . "', dearmor('$pubKey'))";
+            $res = $this->prepare("UPDATE settings.viewer SET viewer=pgp_pub_encrypt(:viewer, dearmor(:pubKey))");
+            $this->execute($res, [":viewer" => json_encode($arr), ":pubKey" => $pubKey]);
         } else {
-            $sql = "UPDATE settings.viewer SET viewer='" . json_encode($arr) . "'";
+            $res = $this->prepare("UPDATE settings.viewer SET viewer=:viewer");
+            $this->execute($res, [":viewer" => json_encode($arr)]);
         }
-        $this->execQuery($sql, "PDO", "transaction");
         $this->clearCacheOnSchemaChanges();
         return $apiKey;
     }
