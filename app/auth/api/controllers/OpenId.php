@@ -43,7 +43,7 @@ class OpenId extends AbstractApi
     /** Session keys that live only from start until the user is signed in. */
     private const PENDING_KEYS = [
         'openid_state', 'openid_nonce', 'openid_verifier', 'openid_return_query', 'openid_parent_db',
-        'openid_redirect_uri', 'openid_action', 'openid_claims',
+        'openid_redirect_uri', 'openid_action', 'openid_claims', 'openid_choose_token',
     ];
 
     /** Error codes whose messages are GC2's own and may be shown (escaped) to the user. */
@@ -186,12 +186,16 @@ class OpenId extends AbstractApi
         // The user chooses; only these validated claims decide what may be chosen.
         $_SESSION['openid_claims'] = json_encode($claims->claims);
         $_SESSION['openid_id_token'] = $idToken;
+        // The choice form must come from this page: a post without this value is refused.
+        $chooseToken = bin2hex(random_bytes(32));
+        $_SESSION['openid_choose_token'] = $chooseToken;
         $superuser = $claims->claims->superuser ?? null;
         echo $this->twig->render('header.html.twig');
         echo "<main class='form-signin w-100 m-auto flex-grow-1'>";
         echo $this->twig->render('choose.html.twig', [
             'choices' => $choices,
             'owner_possible' => is_string($superuser) && trim($superuser) !== '',
+            'choose_token' => $chooseToken,
         ]);
         echo "</main>";
         echo $this->twig->render('footer.html.twig', []);
@@ -212,8 +216,14 @@ class OpenId extends AbstractApi
         }
         $pending = $_SESSION['openid_claims'];
         $idToken = $_SESSION['openid_id_token'] ?? null;
-        unset($_SESSION['openid_claims']);
+        $expectedToken = $_SESSION['openid_choose_token'] ?? null;
+        unset($_SESSION['openid_claims'], $_SESSION['openid_choose_token']);
 
+        $postedToken = $_POST['choose_token'] ?? null;
+        if (!is_string($expectedToken) || $expectedToken === '' || !is_string($postedToken)
+            || !hash_equals($expectedToken, $postedToken)) {
+            return $this->abandon('The choice did not come from the sign-in page. Please sign in again');
+        }
         $claims = is_string($pending) ? json_decode($pending) : null;
         if (!$claims instanceof stdClass || !is_string($idToken) || $idToken === '') {
             return $this->abandon('No sign-in is waiting for a choice. Please sign in again');
@@ -235,7 +245,7 @@ class OpenId extends AbstractApi
      */
     private function finish(ProviderClaims $claims, string $idToken, string $database, bool $asOwner): Response
     {
-        if (!preg_match('/^[A-Za-z0-9_\-]+$/', $database)) {
+        if (!ProviderLogin::isDatabaseName($database)) {
             return $this->abandon($database . ' is not a valid database name');
         }
         try {
@@ -248,6 +258,8 @@ class OpenId extends AbstractApi
             foreach (self::PENDING_KEYS as $key) {
                 unset($_SESSION[$key]);
             }
+            // A new session id for the signed-in session; the old one is discarded with its data.
+            session_regenerate_id(true);
             SessionModel::setSessionVars($row, 'public');
             $_SESSION['openid_id_token'] = $idToken;
         } catch (Throwable $e) {

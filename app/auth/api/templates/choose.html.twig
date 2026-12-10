@@ -1,6 +1,7 @@
 <h1 class="h3 mb-3 fw-normal">Choose where to sign in</h1>
 {% if choices is null %}
     <form method="post" action="/openid/choose">
+        <input type="hidden" name="choose_token" value="{{ choose_token }}"/>
         <div class="form-floating mb-3">
             <input class="form-control" type="text" name="database" id="database" placeholder="Database" required autofocus/>
             <label class="form-label" for="database">Database</label>
@@ -16,6 +17,7 @@
 {% else %}
     {% for choice in choices %}
         <form method="post" action="/openid/choose" class="mb-2">
+            <input type="hidden" name="choose_token" value="{{ choose_token }}"/>
             <input type="hidden" name="database" value="{{ choice.database }}"/>
             <input type="hidden" name="owner" value="{{ choice.owner ? '1' : '0' }}"/>
             <button class="btn btn-outline-primary w-100 py-2" type="submit">{{ choice.database }}{% if choice.owner %} (as owner){% endif %}</button>

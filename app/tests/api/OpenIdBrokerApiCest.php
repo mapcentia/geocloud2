@@ -25,6 +25,7 @@ class OpenIdBrokerApiCest
     private string $db;
     private string $verifier;
     private ?array $happyState = null;
+    private ?string $chooseToken = null;
 
     private static function claims(string $jwt): array
     {
@@ -143,13 +144,21 @@ class OpenIdBrokerApiCest
         $this->callback($I, $params, $claims);
         $I->seeResponseCodeIs(HttpCode::OK);
         $I->seeResponseContains('action="/openid/choose"');
+        $I->assertSame(1, preg_match('/name="choose_token" value="([0-9a-f]+)"/', $I->grabResponse(), $m), 'the page carries the form token');
+        $this->chooseToken = $m[1];
     }
 
-    private function choose(ApiTester $I, string $database, string $owner): void
+    /** Posts a choice with the token of the choice page, or $token (false: none). */
+    private function choose(ApiTester $I, string $database, string $owner, string|false|null $token = null): void
     {
+        $body = ['database' => $database, 'owner' => $owner];
+        $token = $token ?? $this->chooseToken;
+        if ($token !== false && $token !== null) {
+            $body['choose_token'] = $token;
+        }
         $I->stopFollowingRedirects();
         $I->haveHttpHeader('Content-Type', 'application/x-www-form-urlencoded');
-        $I->sendPOST('/openid/choose', ['database' => $database, 'owner' => $owner]);
+        $I->sendPOST('/openid/choose', $body);
     }
 
     public function shouldPrepareStubAndOwner(ApiTester $I, Scenario $scenario): void
@@ -360,6 +369,44 @@ class OpenIdBrokerApiCest
         $I->dontSeeHttpHeader('Location');
         $I->seeResponseContains('does not allow');
         $this->seeNotSignedIn($I);
+    }
+
+    public function shouldRefuseChoiceWithoutTheFormToken(ApiTester $I, Scenario $scenario): void
+    {
+        $this->skipUnlessConfigured($I, $scenario);
+        foreach ([false, str_repeat('0', 64)] as $token) {
+            $this->pendingChoice($I, $this->brokerUser(['database' => "$this->db,other"]));
+            $this->choose($I, $this->db, '0', $token);
+            $I->seeResponseCodeIs(HttpCode::OK);
+            $I->dontSeeHttpHeader('Location');
+            $I->seeResponseContains('did not come from the sign-in page');
+            $this->seeNotSignedIn($I);
+            // The pending sign-in is abandoned: the page's own token no longer helps.
+            $this->choose($I, $this->db, '0');
+            $I->dontSeeHttpHeader('Location');
+            $I->seeResponseContains('No sign-in is waiting for a choice');
+        }
+    }
+
+    public function shouldRenewTheSessionIdAtSignIn(ApiTester $I, Scenario $scenario): void
+    {
+        $this->skipUnlessConfigured($I, $scenario);
+        $I->resetCookies();
+        $params = $this->start($I, $this->authQuery());
+        $before = $I->capturePHPSESSID();
+        $I->assertNotEmpty($before, 'start sets a session cookie');
+        $this->callback($I, $params, $this->brokerUser());
+        $I->seeResponseCodeIs(HttpCode::FOUND);
+        $after = $I->capturePHPSESSID();
+        $I->assertNotEmpty($after);
+        $I->assertNotSame($before, $after, 'the signed-in session has a new id');
+        $this->seeSignedIn($I);
+
+        // The id from before the sign-in is not signed in.
+        $I->resetCookies();
+        $I->haveHttpHeader('Cookie', 'PHPSESSID=' . $before);
+        $this->seeNotSignedIn($I);
+        $I->deleteHeader('Cookie');
     }
 
     public function shouldRefuseChoiceWithoutPendingLogin(ApiTester $I, Scenario $scenario): void
