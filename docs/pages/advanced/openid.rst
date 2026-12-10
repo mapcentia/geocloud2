@@ -146,6 +146,9 @@ logges der ind i den som underbruger. Ellers: tillader claims præcis ét valg,
 bruges det; er der flere, viser GC2 en side, hvor brugeren vælger database og
 rolle. Med ``database: "*"`` skriver brugeren selv databasens navn. En database,
 som ``superuser`` dækker, tilbydes både som underbruger og "as owner".
+Valgsiden bærer et engangs-token, som GC2 kræver tilbage sammen med valget; et
+valg uden det rigtige token afvises, og login-forsøget opgives. Når brugeren er
+logget ind, får browserens session et nyt id.
 
 **Underbrugeren.** Et ejer-login bruger databasens ejerkonto. Ellers finder
 GC2 underbrugeren i databasen sådan, som v2-login gør:
@@ -225,8 +228,14 @@ det til GC2-tokens (RFC 8693). Der startes ingen session.
 * ``subject_token_type`` er ``urn:ietf:params:oauth:token-type:id_token``
   eller ``urn:ietf:params:oauth:token-type:access_token``. Begge valideres
   ens: signatur, ``exp`` (påkrævet), ``iss`` mod udbyderens ``issuer``, og at
-  tokenet er udstedt til ``clientId`` eller en af ``trustedClientIds``
-  (i ``aud`` eller ``azp``).
+  tokenet er udstedt til ``clientId`` eller en af ``trustedClientIds``. Har
+  tokenet et ``azp``, skal det være en af disse klienter; kun når ``azp``
+  mangler, bruges ``aud`` (en streng eller en liste).
+* Tokenets header skal have et ``kid``, som findes blandt udbyderens nøgler
+  (``jwks_uri``). Algoritmen kommer fra nøglen (``RS256``, når nøglen ikke
+  angiver en).
+* GC2 tåler op til 60 sekunders forskel mellem udbyderens og sit eget ur på
+  ``exp``, ``nbf`` og ``iat``. Det gælder også ID-tokenet på login-siden.
 * ``client_id`` er en GC2-klient i databasen. En fortrolig klient sender også
   ``client_secret``.
 * ``database`` kan udelades, når ``database``-claimet nævner præcis én
@@ -266,7 +275,9 @@ Derefter har fejl formen ``{"error": "...", "error_description": "..."}``:
       - Hvornår
     * - 400
       - ``invalid_request``
-      - ``database`` mangler, og claimet nævner ikke præcis én database.
+      - ``database`` mangler, og claimet nævner ikke præcis én database, eller
+        ``database`` er ikke et gyldigt databasenavn (kun bogstaver, tal,
+        ``_`` og ``-``).
     * - 400
       - ``invalid_grant``
       - Tokenet kan ikke valideres, eller claims tillader ikke databasen eller
@@ -278,12 +289,17 @@ Derefter har fejl formen ``{"error": "...", "error_description": "..."}``:
       - ``invalid_client``
       - Klienten findes ikke i databasen, eller hemmeligheden mangler eller er
         forkert.
+    * - 500
+      - ``server_error``
+      - Brugeren kunne ikke slås op eller oprettes af en uventet årsag. Detaljen
+        står i serverens log.
     * - 502
       - ``temporarily_unavailable``
       - Udbyderens metadata eller nøgler kan ikke hentes.
 
-En ældre GC2-server kender ikke granten og svarer 400; en klient bør kunne
-falde tilbage.
+En ældre GC2-server kender ikke granten. Et JSON-legeme afvises af skemaet med
+400; et form-legeme (``application/x-www-form-urlencoded``) får 401 med
+``unsupported_grant_type``. En klient bør kunne falde tilbage i begge tilfælde.
 
 Log ud
 =================================================================

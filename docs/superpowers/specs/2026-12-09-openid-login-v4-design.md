@@ -131,9 +131,10 @@ New `app/inc/openid/ProviderTokenValidator` *(call)*, used by both paths.
 - Verifies signature and `exp`, and that `iss` equals the metadata's `issuer`.
 - Audience: the token must be for a client GC2 trusts. Brokering: GC2's own
   client, `openIdConfig.clientId`. Exchange: `openIdConfig.clientId` or one of
-  `openIdConfig.trustedClientIds`. A token matches a client when `aud`
-  contains it or `azp` equals it *(call: Keycloak access tokens often carry
-  `aud: account` and name the client in `azp`)*.
+  `openIdConfig.trustedClientIds`. When the token has `azp`, it must be one of
+  these clients; only a token without `azp` is matched on `aud` (string or
+  list) *(call: Keycloak access tokens often carry `aud: account` and name the
+  client in `azp`; see Deviations)*.
 - Brokering also verifies `nonce` against the value GC2 put in the session.
 - Returns the claims as an object, the form `ClaimAcl` takes.
 
@@ -354,6 +355,29 @@ Made during implementation, each with its reason.
   random key ids must not make every request hit the provider. Cost: after a
   key rotation, tokens signed with the new key can be refused for up to 60 s.
   The key id is read from the token header before the key set is consulted.
+- **Client check: `azp` first.** When `azp` is present it must be a listed
+  client; `aud` is used only when `azp` is absent. A non-string `azp` or `aud`
+  entry is refused (`INVALID_PROVIDER_TOKEN`). Reason: the exchange accepts
+  tokens of the clients listed; a token issued to another client is not one of
+  them even when its `aud` happens to name a listed client.
+- **60 s clock tolerance.** `exp`, `nbf` and `iat` are checked with a 60 s
+  leeway, set around the decode only and restored afterwards (the library's
+  setting is shared with GC2's own token decoding). Reason: a provider clock
+  slightly ahead would refuse a freshly minted ID token.
+- **Key-set handling.** Only the JWKS entry whose `kid` is the token's is
+  parsed, so an entry the library cannot read does not break validation. A key
+  set without usable `keys` is not cached and answers `502 PROVIDER_UNAVAILABLE`.
+  The token header must carry a `kid`.
+- **Database name checked on every path.** The exchange grant refuses a
+  `database` that is not `^[A-Za-z0-9_\-]+$` with `400 invalid_request`;
+  `ProviderLogin::login` refuses it too (`DATABASE_NOT_ALLOWED`), so a
+  `database: "*"` claim never lets an arbitrary string reach a connection. An
+  unexpected error while finding or creating the user is logged and answered
+  `500 server_error` with a fixed description.
+- **Choice page and session id.** The choice page carries a random token kept
+  with the pending claims; a choice without the matching token is refused and
+  abandons the pending login. The session id is renewed when the provider
+  sign-in completes.
 - **A provider token without `exp` is refused.** Reason: the JWT library only
   checks `exp` when present, so such a token would never expire.
 - **Stub issuer keys are reused in the tests.** The stub's key pair and key id
@@ -414,6 +438,6 @@ Made during implementation, each with its reason.
 ## Known limitations
 
 - Pending choice-page claims do not expire before the session does.
-- `POST /openid/choose` has no anti-forgery token.
 - `/openid/start` ends an existing GC2 session in that browser.
-- The session id is not renewed at sign-in (as for all GC2 sign-ins).
+- The session id is renewed only for the provider sign-in; the other GC2
+  sign-ins keep theirs.
