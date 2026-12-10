@@ -291,8 +291,9 @@ Derefter har fejl formen ``{"error": "...", "error_description": "..."}``:
         forkert.
     * - 500
       - ``server_error``
-      - Brugeren kunne ikke slås op eller oprettes af en uventet årsag. Detaljen
-        står i serverens log.
+      - Brugeren kunne ikke slås op, eller egenskaber og rettigheder kunne ikke
+        gemmes, af en uventet årsag. Detaljen står i serverens log. Kan brugeren
+        ikke oprettes, er svaret 400 ``invalid_grant``.
     * - 502
       - ``temporarily_unavailable``
       - Udbyderens metadata eller nøgler kan ikke hentes.

@@ -259,7 +259,9 @@ class OpenId extends AbstractApi
                 unset($_SESSION[$key]);
             }
             // A new session id for the signed-in session; the old one is discarded with its data.
-            session_regenerate_id(true);
+            if (!session_regenerate_id(true)) {
+                throw new \RuntimeException('The session id could not be renewed');
+            }
             SessionModel::setSessionVars($row, 'public');
             $_SESSION['openid_id_token'] = $idToken;
         } catch (Throwable $e) {

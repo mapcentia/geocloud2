@@ -259,7 +259,8 @@ A GC2 token is always for one database: it is signed with that database's key.
 
 `GrantType` gets the new case, `getAssert()` the new fields, and the OpenAPI
 enum and request schema are extended. Older servers reject the new grant type
-with 400; a client must be ready to fall back.
+(400 for a JSON body, 401 `unsupported_grant_type` for a form-encoded one); a
+client must be ready to fall back.
 
 ### Sign out
 
@@ -370,10 +371,11 @@ Made during implementation, each with its reason.
   The token header must carry a `kid`.
 - **Database name checked on every path.** The exchange grant refuses a
   `database` that is not `^[A-Za-z0-9_\-]+$` with `400 invalid_request`;
-  `ProviderLogin::login` refuses it too (`DATABASE_NOT_ALLOWED`), so a
-  `database: "*"` claim never lets an arbitrary string reach a connection. An
-  unexpected error while finding or creating the user is logged and answered
-  `500 server_error` with a fixed description.
+  `ProviderLogin::login` refuses it too (`DATABASE_NOT_ALLOWED`), as
+  AGENTS.md §3 asks for every id segment. An unexpected error while finding
+  the user, storing properties or applying the ACL is logged and answered
+  `500 server_error` with a fixed description; a user that cannot be created
+  is answered `400 invalid_grant`.
 - **Choice page and session id.** The choice page carries a random token kept
   with the pending claims; a choice without the matching token is refused and
   abandons the pending login. The session id is renewed when the provider

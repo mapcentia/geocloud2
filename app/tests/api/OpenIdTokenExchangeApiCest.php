@@ -283,7 +283,7 @@ class OpenIdTokenExchangeApiCest
     public function shouldRefuseADatabaseNameThatIsNotOne(ApiTester $I, Scenario $scenario): void
     {
         $this->skipUnlessConfigured($I, $scenario);
-        foreach (['kc;db', 'kc=db', 'kc db'] as $database) {
+        foreach (['kc.db', 'kc/db', 'kc db', "kc\n"] as $database) {
             $body = $this->exchange($I, $this->kcUser(['database' => '*']), ['database' => $database]);
             $this->seeError($I, $body, 'invalid_request');
             $I->assertArrayNotHasKey('access_token', $body);

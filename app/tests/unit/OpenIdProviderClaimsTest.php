@@ -19,7 +19,7 @@ class OpenIdProviderClaimsTest extends Unit
     public function testLoginRefusesAStringThatIsNotADatabaseName(): void
     {
         $this->assertTrue(\app\inc\openid\ProviderLogin::isDatabaseName('kc_owner-1'));
-        foreach (['kc;db', 'kc=db', 'kc db', ''] as $database) {
+        foreach (['kc.db', 'kc/db', 'kc db', "kc\n", ''] as $database) {
             $this->assertFalse(\app\inc\openid\ProviderLogin::isDatabaseName($database));
             try {
                 \app\inc\openid\ProviderLogin::login($this->c(['database' => '*', 'preferred_username' => 'u']), $database, false);

@@ -22,7 +22,7 @@ use app\models\User;
 final class ProviderLogin
 {
     /** A database name as GC2 makes them; anything else is refused before it reaches a connection. */
-    private const DATABASE_NAME = '/^[A-Za-z0-9_\-]+$/';
+    private const DATABASE_NAME = '/^[A-Za-z0-9_\-]+\z/';
 
     public static function isDatabaseName(string $database): bool
     {
