@@ -127,7 +127,9 @@ final class ProviderLogin
             if ($row !== null) {
                 return $row;
             }
-            throw new GC2Exception('The user could not be created: ' . $e->getMessage(), 400, $e, 'INVALID_PROVIDER_TOKEN');
+            // The model's message may carry database detail: log it, answer with the error code only.
+            error_log('Provider login could not create the user: ' . $e->getMessage());
+            throw new GC2Exception('The user could not be created (' . $e->getErrorCode() . ')', 400, $e, 'INVALID_PROVIDER_TOKEN');
         }
         $row = self::findSubUser($user, $name, $database);
         if ($row === null) {

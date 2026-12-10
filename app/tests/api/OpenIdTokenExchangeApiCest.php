@@ -250,6 +250,29 @@ class OpenIdTokenExchangeApiCest
         $I->assertSame(1, count(array_keys($this->subUsers($I), $uid)));
     }
 
+    public function shouldTreatDoubleQuotesInClaimsAsData(ApiTester $I, Scenario $scenario): void
+    {
+        $this->skipUnlessConfigured($I, $scenario);
+        // A quoted local part with an escaped double quote is a valid e-mail address, and the sub-user's
+        // screen name keeps an e-mail-shaped name as it is.
+        $name = '"o\"neil' . bin2hex(random_bytes(3)) . '"@example.com';
+        $claims = $this->kcUser(['preferred_username' => $name, 'email' => $name]);
+        $first = $this->exchange($I, $claims, ['database' => $this->db]);
+        $I->assertDoesNotMatchRegularExpression('/SQLSTATE|syntax error/i', $I->grabResponse());
+        // Either a clean refusal (400 invalid_grant, never a 500) or a user that is found again.
+        if (!isset($first['access_token'])) {
+            $this->seeError($I, $first, 'invalid_grant');
+            return;
+        }
+        $I->seeResponseCodeIs(HttpCode::CREATED);
+        $second = $this->exchange($I, $claims, ['database' => $this->db]);
+        $I->seeResponseCodeIs(HttpCode::CREATED);
+        $uid = self::claims($first['access_token'])['uid'];
+        $I->assertSame($name, $uid);
+        $I->assertSame($uid, self::claims($second['access_token'])['uid']);
+        $I->assertSame(1, count(array_keys($this->subUsers($I), $uid)));
+    }
+
     public function shouldRefuseInvalidEmailClaim(ApiTester $I, Scenario $scenario): void
     {
         $this->skipUnlessConfigured($I, $scenario);

@@ -41,32 +41,41 @@ class Database extends Model
         $sql = "select usename from pg_user where usename=:name";
         $res = $this->prepare($sql);
         $this->execute($res, ['name' => $name]);
+        $role = self::quoteIdentifier($name);
         if ($res->rowCount() == 0) {
-            $sql = "CREATE USER \"$name\"";
+            $sql = "CREATE USER $role";
             $this->execQuery($sql);
         }
         // Set password
-        $sql = "ALTER ROLE \"$name\" PASSWORD '" . $this->postgispw . "'";
+        $this->connect();
+        $sql = "ALTER ROLE $role PASSWORD " . $this->getPdoConnection()->quote((string)$this->postgispw);
         $this->execQuery($sql);
         if ($db && !$isSuperUser) {
+            $database = self::quoteIdentifier($db);
             // We grant the owner to user
             // This can only be done by a superuser
             try {
-                $sql = "GRANT \"$db\" TO \"$name\"";
+                $sql = "GRANT $database TO $role";
                 $this->execQuery($sql);
             } catch (PDOException $e) {
                 error_log($e->getMessage());
             }
             // And connect
-            $sql = "GRANT CONNECT ON DATABASE \"$db\" TO \"$name\"";
+            $sql = "GRANT CONNECT ON DATABASE $database TO $role";
             $this->execQuery($sql);
         }
         if ($isSuperUser) {
             if ($name != $this->postgisuser) {
-                $sql = "GRANT \"$name\" to $this->postgisuser";
+                $sql = "GRANT $role to $this->postgisuser";
                 $this->execQuery($sql);
             }
         }
+    }
+
+    /** A double-quoted SQL identifier; embedded double quotes are doubled. */
+    private static function quoteIdentifier(string $name): string
+    {
+        return '"' . str_replace('"', '""', $name) . '"';
     }
 
     /**
@@ -157,11 +166,11 @@ class Database extends Model
         $res = $this->prepare($sql);
         $this->execute($res, ['db' => $screenName]);
         if ($res->rowCount() == 0) {
-            $sql = "CREATE DATABASE $screenName WITH ENCODING='$encoding' TEMPLATE=$template CONNECTION LIMIT=-1";
+            $sql = "CREATE DATABASE " . self::quoteIdentifier($screenName) . " WITH ENCODING='$encoding' TEMPLATE=$template CONNECTION LIMIT=-1";
             $this->execQuery($sql, 'PG');
         }
         // We revoke connect from public, so other users can't connect to this database
-        $sql = "REVOKE connect ON DATABASE $screenName FROM PUBLIC";
+        $sql = "REVOKE connect ON DATABASE " . self::quoteIdentifier($screenName) . " FROM PUBLIC";
         $this->execQuery($sql);
     }
 
