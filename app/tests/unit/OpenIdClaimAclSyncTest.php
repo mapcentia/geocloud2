@@ -9,11 +9,35 @@ use app\inc\Cache;
 use app\inc\Connection;
 use app\inc\Model;
 use app\inc\openid\ClaimAclSync;
+use app\models\Layer;
 use app\models\User;
 use Codeception\Test\Unit;
 
 class OpenIdClaimAclSyncTest extends Unit
 {
+    private const TEST_DATABASE = 'oidcacl_test';
+    private const TEST_SUB_USER = 'oidcacl_sub';
+
+    private bool $hadSession = false;
+    private mixed $previousSession = null;
+
+    protected function _before(): void
+    {
+        // User::createUser() records the new user in the session array; there is no session in a unit test.
+        $this->hadSession = isset($_SESSION);
+        $this->previousSession = $_SESSION ?? null;
+        $_SESSION ??= [];
+    }
+
+    protected function _after(): void
+    {
+        if ($this->hadSession) {
+            $_SESSION = $this->previousSession;
+        } else {
+            unset($_SESSION);
+        }
+    }
+
     private const ACL = [
         'groups->editors' => ['__write' => ['public.roads'], '__read' => ['public.lakes'], '__membership' => ['editors_grp']],
         'groups->viewers' => ['__read' => ['public.roads']],
@@ -55,37 +79,55 @@ class OpenIdClaimAclSyncTest extends Unit
     }
 
     /**
-     * Against Postgres: creates its own database (left in place, as the api Cests do). A relation that does
-     * not exist is skipped without a warning (Codeception turns warnings into errors), and the other
-     * grants of the plan are still set.
+     * Against Postgres, on one fixed test database (oidcacl_test) with a sub-user, created when missing and
+     * reused by later runs; nothing is dropped. A relation that does not exist is skipped without a warning
+     * (Codeception turns warnings into errors), and the other grants of the plan are still set.
      */
     public function testApplySkipsAMissingRelationAndSetsTheOthers(): void
     {
         Cache::setInstance();
-        $id = 'oidcacl' . bin2hex(random_bytes(4));
         try {
             new Model(new Connection())->execQuery('SELECT 1');
         } catch (Throwable $e) {
             $this->markTestSkipped('Postgres not reachable: ' . $e->getMessage());
         }
-        // User::createUser() records the new user in the session array; there is no session in a unit test.
-        $_SESSION ??= [];
-        $database = new User()->createUser(['name' => $id, 'email' => "$id@example.com", 'password' => 'A1abcabcabc', 'subuser' => false])['data']['screenname'];
+        $database = self::TEST_DATABASE;
+        $subUser = self::TEST_SUB_USER;
+        $users = new User(parentDb: $database);
+
+        if (!self::rowExists($users, 'SELECT 1 FROM users WHERE screenname = :db AND parentdb IS NULL', [':db' => $database])) {
+            $users->createUser(['name' => $database, 'email' => "$database@example.com", 'password' => 'A1abcabcabc', 'subuser' => false]);
+        }
         $model = new Model(new Connection(database: $database));
         foreach (['roads', 'lakes'] as $table) {
-            $model->execQuery("CREATE TABLE public.$table (gid serial PRIMARY KEY, the_geom geometry(Point, 4326))");
-            $model->execQuery("INSERT INTO settings.geometry_columns_join (_key_) VALUES ('public.$table.the_geom')");
+            $model->execQuery("CREATE TABLE IF NOT EXISTS public.$table (gid serial PRIMARY KEY, the_geom geometry(Point, 4326))");
+            $key = "public.$table.the_geom";
+            if (!self::rowExists($model, 'SELECT 1 FROM settings.geometry_columns_join WHERE _key_ = :key', [':key' => $key])) {
+                $res = $model->prepare('INSERT INTO settings.geometry_columns_join (_key_) VALUES (:key)');
+                $model->execute($res, [':key' => $key]);
+            }
         }
-        $subUser = new User(parentDb: $database)->createUser(['name' => 'aclsub', 'email' => "aclsub-$id@example.com", 'password' => 'A1abcabcabc', 'parentdb' => $database, 'subuser' => true])['data']['screenname'];
+        if (!self::rowExists($users, 'SELECT 1 FROM users WHERE screenname = :user AND parentdb = :db', [':user' => $subUser, ':db' => $database])) {
+            $users->createUser(['name' => $subUser, 'email' => "$subUser-$database@example.com", 'password' => 'A1abcabcabc', 'parentdb' => $database, 'subuser' => true]);
+        }
+        // Known starting state on every run: write on everything, so the assertions see apply's changes.
+        new Layer(connection: new Connection(database: $database))->setPrivilegesOnAll($subUser, 'write');
 
         ClaimAclSync::apply($database, $subUser, ['grants' => ['public.lakes' => 'read', 'public.missing' => 'read', 'public.roads' => 'write'], 'memberships' => null]);
 
-        $res = $model->prepare("SELECT _key_, privileges->>:subuser AS privilege FROM settings.geometry_columns_join WHERE _key_ LIKE 'public.%.the_geom' ORDER BY _key_");
+        $res = $model->prepare("SELECT _key_, privileges->>:subuser AS privilege FROM settings.geometry_columns_join WHERE _key_ IN ('public.lakes.the_geom', 'public.roads.the_geom') ORDER BY _key_");
         $model->execute($res, ['subuser' => $subUser]);
         $this->assertSame(
             [['_key_' => 'public.lakes.the_geom', 'privilege' => 'read'], ['_key_' => 'public.roads.the_geom', 'privilege' => 'write']],
             $model->fetchAll($res, 'assoc'),
         );
+    }
+
+    private static function rowExists(Model $model, string $sql, array $params): bool
+    {
+        $res = $model->prepare($sql);
+        $model->execute($res, $params);
+        return $model->fetchRow($res) !== null;
     }
 
     public function testAclForUnknownDatabaseIsNull(): void
