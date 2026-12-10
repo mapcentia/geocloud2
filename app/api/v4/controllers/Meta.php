@@ -81,7 +81,7 @@ use Throwable;
                                 new OA\Property(property: 'alias', description: 'Display name used in clients/UI.', type: 'string'),
                                 new OA\Property(property: 'queryable', description: 'Whether the field can be queried/filtered.', type: 'boolean'),
                                 new OA\Property(property: 'sort_id', description: 'Sorting weight within the field list.', type: 'integer'),
-                                new OA\Property(property: 'properties', description: 'Free-form key/value or array metadata.', oneOf: [new OA\Schema(type: 'object'), new OA\Schema(type: 'array')]),
+                                new OA\Property(property: 'properties', description: 'Values a client offers when the column is edited or filtered: `"*"` for all distinct values of the column, an array of values, an object of label => value, or a lookup in another relation (`{"_rel": "schema.table", "_value": "column", "_text": "column"}`). Null when not set; send null to clear.', oneOf: [new OA\Schema(type: 'object'), new OA\Schema(type: 'array', items: new OA\Items()), new OA\Schema(type: 'string', enum: ['*']), new OA\Schema(type: 'null')], example: ['a', 'b']),
                                 new OA\Property(property: 'desc', description: 'Description of the column.', type: ['string', 'null']),
                                 new OA\Property(property: 'mouseover', description: 'Show the column in mouse-over (hover) info.', type: 'boolean'),
                                 new OA\Property(property: 'searchable', description: 'Include the column in free-text search in clients.', type: 'boolean'),
@@ -353,7 +353,12 @@ class Meta extends AbstractApi
                 // Only when sent: encoding a missing "properties" stored "null" over the
                 // column's existing properties on every patch of another setting.
                 if (array_key_exists('properties', $fieldData)) {
-                    $fields[$field]['properties'] = json_encode($fieldData['properties'], true);
+                    // "*" is stored bare, as the old GUI does; null clears the value
+                    $fields[$field]['properties'] = match ($fieldData['properties']) {
+                        null => '',
+                        '*' => '*',
+                        default => json_encode($fieldData['properties'], JSON_UNESCAPED_UNICODE),
+                    };
                 }
                 foreach (self::FIELD_NAMES as $apiName => $storedName) {
                     if (array_key_exists($apiName, $fieldData)) {
@@ -447,7 +452,12 @@ class Meta extends AbstractApi
                                                 'alias' => new Assert\Optional(new Assert\Type('string')),
                                                 'queryable' => new Assert\Optional(new Assert\Type('boolean')),
                                                 'sort_id' => new Assert\Optional(new Assert\Type('integer')),
-                                                'properties' => new Assert\Optional(new Assert\Type('associative_array', 'This value should be of type object.')),
+                                                // The forms the old GUI stores: "*" (all distinct values), a list, an object; null clears
+                                                'properties' => new Assert\Optional(new Assert\Callback(static function (mixed $value, ExecutionContextInterface $context): void {
+                                                    if ($value !== null && $value !== '*' && !is_array($value)) {
+                                                        $context->buildViolation('This value should be an object, an array, "*" or null.')->addViolation();
+                                                    }
+                                                })),
                                                 'desc' => new Assert\Optional(new Assert\Type(['string', 'null'])),
                                                 ...array_fill_keys(Layer::FIELD_FLAGS, new Assert\Optional(new Assert\Type('boolean'))),
                                                 ...array_fill_keys(

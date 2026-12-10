@@ -464,7 +464,7 @@ class Layer extends Table
                     $fields[$key]['queryable'] = (bool)($conf['querable'] ?? false);
                     $fields[$key]['sort_id'] = $conf['sort_id'] ?? null;
                     $fields[$key]['desc'] = $conf['desc'] ?? null;
-                    $fields[$key]['properties'] = !empty($conf['properties']) ? json_decode($conf['properties'], true) : null;
+                    $fields[$key]['properties'] = self::decodeFieldProperties($conf['properties'] ?? null);
                     // The rest of the column settings (the old GUI's structure editor)
                     foreach (self::FIELD_FLAGS as $flag) {
                         $fields[$key][$flag] = !empty($conf[$flag]);
@@ -564,6 +564,26 @@ class Layer extends Table
             $response["cache"]["hit"] = false;
         }
         return $response;
+    }
+
+    /**
+     * A column's stored "properties" as a value: "*" (all distinct values) as it is, else the
+     * decoded JSON list or object. The old GUI stores what was typed, so JSON written with
+     * single quotes is read too. Anything else is null.
+     */
+    public static function decodeFieldProperties(mixed $stored): string|array|null
+    {
+        if (is_array($stored)) {
+            return $stored;
+        }
+        if (!is_string($stored) || trim($stored) === '') {
+            return null;
+        }
+        if (trim($stored) === '*') {
+            return '*';
+        }
+        $value = json_decode($stored, true) ?? json_decode(str_replace("'", '"', $stored), true);
+        return is_array($value) ? $value : null;
     }
 
     /**

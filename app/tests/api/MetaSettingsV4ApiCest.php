@@ -195,6 +195,23 @@ class MetaSettingsV4ApiCest
         $I->assertSame(['a' => 1], $name['properties'], 'the properties are not wiped by a patch that does not carry them');
     }
 
+    // A column's properties take the forms the old GUI stores: all values ("*"), a list, an object
+    public function columnPropertiesTakeTheLegacyForms(ApiTester $I)
+    {
+        foreach (['*', ['a', 'b'], ['_rel' => 'public.kinds', '_value' => 'id', '_text' => 'name'], null] as $value) {
+            $this->patch($I, ['fields' => ['name' => ['properties' => $value]]]);
+            $I->seeResponseCodeIs(HttpCode::SEE_OTHER);
+            $I->assertSame($value, $this->meta($I)['fields']['name']['properties'], json_encode($value));
+        }
+        foreach (['abc', '', 5, true] as $value) {
+            $this->patch($I, ['fields' => ['name' => ['properties' => $value]]]);
+            $I->seeResponseCodeIs(HttpCode::BAD_REQUEST);
+        }
+        $this->patch($I, ['fields' => ['name' => ['properties' => ['a' => 1]]]]);
+        $I->seeResponseCodeIs(HttpCode::SEE_OTHER);
+        $I->assertSame(['a' => 1], $this->meta($I)['fields']['name']['properties']);
+    }
+
     public function theTokenLessRouteCarriesOnlyWhatAMapClientPresentsALayerBy(ApiTester $I)
     {
         $rel = $this->publicMeta($I);
