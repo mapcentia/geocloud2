@@ -22,6 +22,7 @@ use Throwable;
 final class ProviderTokenValidator
 {
     private const TTL = 3600;
+    private const REFETCH_COOLDOWN = 60;
 
     public function __construct(private readonly ProviderConfig $config, private readonly ClientInterface $http)
     {
@@ -49,6 +50,7 @@ final class ProviderTokenValidator
         $jwksKey = 'openid_jwks_' . md5($this->config->metaDataUri);
         $jwksUri = $meta['jwks_uri'];
 
+        $refetchKey = 'openid_jwks_refetch_' . md5($this->config->metaDataUri);
         $kid = self::kidOf($jwt);
         $keys = [];
         for ($attempt = 0; $attempt < 2; $attempt++) {
@@ -61,8 +63,19 @@ final class ProviderTokenValidator
             if (isset($keys[$kid])) {
                 break;
             }
-            // Unknown key id: the provider may have rotated keys. Refetch once.
-            Cache::deleteItem($jwksKey);
+            // Unknown key id: the provider may have rotated keys. Refetch once, but not more
+            // than once per cooldown, so random kids cannot make every request hit the provider.
+            if ($attempt === 0) {
+                $marker = Cache::getItem($refetchKey);
+                if ($marker !== null && $marker->isHit()) {
+                    break;
+                }
+                $marker?->set(true)->expiresAfter(self::REFETCH_COOLDOWN);
+                if ($marker !== null) {
+                    Cache::save($marker);
+                }
+                Cache::deleteItem($jwksKey);
+            }
         }
         if (!isset($keys[$kid])) {
             throw self::invalid('Unknown signing key');
@@ -71,6 +84,10 @@ final class ProviderTokenValidator
             $claims = JWT::decode($jwt, $keys);
         } catch (Throwable $e) {
             throw self::invalid($e->getMessage(), $e);
+        }
+        // php-jwt only checks exp when present; a token without it would never expire.
+        if (!isset($claims->exp) || !(is_int($claims->exp) || is_float($claims->exp))) {
+            throw self::invalid('Token has no expiry');
         }
 
         if (($claims->iss ?? null) !== $meta['issuer']) {

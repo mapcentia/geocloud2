@@ -42,6 +42,7 @@ class OpenIdProviderTokenValidatorTest extends Unit
     {
         Cache::deleteItem('openid_meta_' . md5($this->config->metaDataUri));
         Cache::deleteItem('openid_jwks_' . md5($this->config->metaDataUri));
+        Cache::deleteItem('openid_jwks_refetch_' . md5($this->config->metaDataUri));
     }
 
     /** @return array{0: \OpenSSLAsymmetricKey, 1: array} private key and its JWK */
@@ -179,6 +180,26 @@ class OpenIdProviderTokenValidatorTest extends Unit
         [$key2] = $this->makeKey('k2');
         $this->mock->append($this->meta(), $this->json(['keys' => [$jwk1]]), $this->json(['keys' => [$jwk1]]));
         $this->assertInvalid(fn() => $this->validator->validate($this->token($key2, 'k2'), ['gc2']));
+    }
+
+    public function testUnknownKidDoesNotRefetchWithinCooldown(): void
+    {
+        [, $jwk1] = $this->makeKey('k1');
+        [$key2] = $this->makeKey('k2');
+        [$key3] = $this->makeKey('k3');
+        $this->mock->append($this->meta(), $this->json(['keys' => [$jwk1]]), $this->json(['keys' => [$jwk1]]));
+        $this->assertInvalid(fn() => $this->validator->validate($this->token($key2, 'k2'), ['gc2']));
+        $this->assertCount(0, $this->mock);
+        $this->mock->append($this->json(['keys' => [$jwk1]]));
+        $this->assertInvalid(fn() => $this->validator->validate($this->token($key3, 'k3'), ['gc2']));
+        $this->assertCount(1, $this->mock, 'no request may be made while the cooldown holds');
+    }
+
+    public function testRejectsTokenWithoutExp(): void
+    {
+        $key = $this->serveOneKey();
+        $jwt = JWT::encode(['iss' => self::ISSUER, 'aud' => 'gc2'], $key, 'RS256', 'k1');
+        $this->assertInvalid(fn() => $this->validator->validate($jwt, ['gc2']));
     }
 
     public function testCachesMetadataAndJwks(): void
