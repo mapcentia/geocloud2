@@ -227,6 +227,8 @@ services:
     environment:
       - KC_BOOTSTRAP_ADMIN_USERNAME=admin
       - KC_BOOTSTRAP_ADMIN_PASSWORD=admin
+      - KC_HOSTNAME=http://localhost:8083
+      - KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true
     volumes:
       - keycloak:/opt/keycloak/data/
 
