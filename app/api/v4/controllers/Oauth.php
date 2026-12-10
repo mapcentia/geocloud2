@@ -23,9 +23,16 @@ use app\exceptions\GC2Exception;
 use app\inc\Connection;
 use app\inc\Input;
 use app\inc\Jwt;
+use app\inc\openid\ProviderClaims;
+use app\inc\openid\ProviderConfig;
+use app\inc\openid\ProviderLogin;
+use app\inc\openid\ProviderTokenValidator;
 use app\inc\Route2;
 use app\models\Session;
 use app\models\Setting;
+use app\models\User as UserModel;
+use PDOException;
+use stdClass;
 use Phpfastcache\Exceptions\PhpfastcacheInvalidArgumentException;
 use Psr\Cache\InvalidArgumentException;
 use OpenApi\Attributes as OA;
@@ -46,7 +53,7 @@ use Symfony\Component\Validator\Constraints as Assert;
             title: "OAuth grant type",
             description: "OAuth grant type to use.",
             type: "string",
-            enum: ["password", "authorization_code", "refresh_token", "device_code"],
+            enum: ["password", "authorization_code", "refresh_token", "device_code", "urn:ietf:params:oauth:grant-type:token-exchange"],
             example: "password",
         ),
         new OA\Property(
@@ -66,7 +73,7 @@ use Symfony\Component\Validator\Constraints as Assert;
         new OA\Property(
             property: "database",
             title: "Database",
-            description: "Database name the user belongs to.",
+            description: "Database name the user belongs to. With token-exchange it may be left out when the provider token's database claim names exactly one database.",
             type: "string",
             example: "mydb"
         ),
@@ -104,6 +111,28 @@ use Symfony\Component\Validator\Constraints as Assert;
             description: "PKCE code verifier.",
             type: "string",
             example: "xxx"
+        ),
+        new OA\Property(
+            property: "subject_token",
+            title: "Subject token",
+            description: "Token-exchange grant (RFC 8693): an ID or access token (JWT) issued by the configured OpenID provider.",
+            type: "string",
+            example: "eyJhbGciOiJSUzI1NiIs..."
+        ),
+        new OA\Property(
+            property: "subject_token_type",
+            title: "Subject token type",
+            description: "Token-exchange grant: the type of subject_token.",
+            type: "string",
+            enum: ["urn:ietf:params:oauth:token-type:id_token", "urn:ietf:params:oauth:token-type:access_token"],
+            example: "urn:ietf:params:oauth:token-type:id_token"
+        ),
+        new OA\Property(
+            property: "superuser",
+            title: "Sign in as owner",
+            description: "Token-exchange grant: sign in as the database owner. Allowed only when the provider token's superuser claim covers the database. Default false.",
+            type: "boolean",
+            example: false
         ),
     ],
     type: "object"
@@ -148,6 +177,14 @@ use Symfony\Component\Validator\Constraints as Assert;
             description: "Granted scope.",
             type: "string",
             example: "sql",
+        ),
+        new OA\Property(
+            property: "issued_token_type",
+            title: "Issued token type",
+            description: "Token-exchange grant only: the type of access_token.",
+            type: "string",
+            enum: ["urn:ietf:params:oauth:token-type:access_token"],
+            example: "urn:ietf:params:oauth:token-type:access_token",
         ),
     ],
     type: "object"
@@ -244,6 +281,8 @@ use Symfony\Component\Validator\Constraints as Assert;
 #[Controller(route: 'api/v4/oauth/(action)', scope: Scope::PUBLIC)]
 class Oauth extends AbstractApi
 {
+    private const SUBJECT_TOKEN_TYPES = ['urn:ietf:params:oauth:token-type:id_token', 'urn:ietf:params:oauth:token-type:access_token'];
+
     public Session $session;
 
     public function __construct(public readonly Route2 $route, Connection $connection)
@@ -262,6 +301,8 @@ class Oauth extends AbstractApi
     #[OA\RequestBody(description: 'OAuth token request.', required: true, content: new OA\JsonContent(ref: "#/components/schemas/OAuth"))]
     #[OA\Response(response: 201, description: 'Created', content: new OA\JsonContent(ref: "#/components/schemas/OAuthResponse"))]
     #[OA\Response(response: 400, description: 'Bad request')]
+    #[OA\Response(response: 401, description: 'Invalid client')]
+    #[OA\Response(response: 502, description: 'Token-exchange grant: the OpenID provider is not reachable')]
     #[AcceptableContentTypes(['application/json', 'application/x-www-form-urlencoded'])]
     public function post_index(): Response
     {
@@ -396,6 +437,10 @@ class Oauth extends AbstractApi
             Jwt::clearDeviceCode($data['device_code']);
             return new PostResponse($token);
         }
+        // Token exchange (RFC 8693): a token of the external OpenID provider for GC2 tokens
+        if ($data['grant_type'] == GrantType::TOKEN_EXCHANGE->value) {
+            return $this->tokenExchange($data);
+        }
         return self::error("unsupported_grant_type", "grant_type must be either password, refresh_token or authorization_code", 401);
     }
 
@@ -460,6 +505,88 @@ class Oauth extends AbstractApi
         return new PostResponse($data);
     }
 
+    /**
+     * Validates the provider token, finds or creates the user through ProviderLogin and mints GC2 tokens.
+     * Starts no session.
+     */
+    private function tokenExchange(array $data): Response
+    {
+        $config = ProviderConfig::fromApp();
+        if ($config === null) {
+            return self::error("unsupported_grant_type", "Token exchange needs an OpenID provider, and none is configured", 400);
+        }
+        $subjectToken = $data['subject_token'] ?? null;
+        if (!is_string($subjectToken) || $subjectToken === '' || !in_array($data['subject_token_type'] ?? null, self::SUBJECT_TOKEN_TYPES, true)) {
+            return self::error("invalid_request", "subject_token and a supported subject_token_type are required", 400);
+        }
+        $clientId = $data['client_id'] ?? null;
+        if (!is_string($clientId) || $clientId === '') {
+            return self::error("invalid_request", "client_id is required", 400);
+        }
+
+        try {
+            $validator = new ProviderTokenValidator($config, new \GuzzleHttp\Client(['timeout' => 5]));
+            $claims = new ProviderClaims($validator->validate($subjectToken, $config->exchangeClients()));
+        } catch (GC2Exception $e) {
+            if ($e->getErrorCode() === 'PROVIDER_UNAVAILABLE') {
+                return self::error("temporarily_unavailable", $e->getMessage(), 502);
+            }
+            return self::error("invalid_grant", $e->getMessage(), 400);
+        }
+
+        $asOwner = filter_var($data['superuser'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $database = $data['database'] ?? null;
+        if (!is_string($database) || $database === '') {
+            $databases = array_values(array_unique(array_column($claims->choices() ?? [], 'database')));
+            if (count($databases) !== 1) {
+                return self::error("invalid_request", "database is required: the provider token does not name exactly one database", 400);
+            }
+            $database = $databases[0];
+        }
+        // Refuse before the database is touched.
+        if (!$claims->allows($database, $asOwner)) {
+            return self::error("invalid_grant", $asOwner ? "The provider token does not allow signing in as owner of $database" : "The provider token does not allow the database $database", 400);
+        }
+
+        try {
+            $client = new \app\models\Client(connection: new Connection(database: $database));
+            $clientData = $client->get($clientId);
+        } catch (GC2Exception|PDOException) {
+            return self::error("invalid_client", "Client with identifier '$clientId' was not found in the directory", 401);
+        }
+        if (!$clientData[0]['public']) {
+            if (empty($data['client_secret']) || !is_string($data['client_secret'])) {
+                return self::error("invalid_client", "Client secret is missing. Client is not public", 401);
+            }
+            try {
+                $client->verifySecret($clientId, $data['client_secret']);
+            } catch (GC2Exception) {
+                return self::error("invalid_client", "Client secret is wrong", 401);
+            }
+        }
+
+        try {
+            $row = ProviderLogin::login($claims, $database, $asOwner);
+        } catch (GC2Exception $e) {
+            return self::error("invalid_grant", $e->getMessage(), 400);
+        }
+
+        $userGroup = $asOwner ? null : new UserModel(parentDb: $database, connection: new Connection(database: $database))
+            ->getFullInheritance(UserModel::toGroupArray($row['usergroup'] ?? null), $database);
+        $properties = !empty($row['properties']) ? json_decode($row['properties']) : null;
+        $token = $this->session->createOAuthResponse(
+            db: $database,
+            user: $row['screenname'],
+            isSuperUser: $asOwner,
+            code: false,
+            userGroup: $userGroup,
+            properties: $properties instanceof stdClass ? $properties : null,
+            email: !empty($row['email']) ? $row['email'] : null,
+        );
+        $token['issued_token_type'] = 'urn:ietf:params:oauth:token-type:access_token';
+        return new PostResponse($token);
+    }
+
     private static function error(string $err, string $message, int $code): ErrorResponse
     {
         $res = [
@@ -511,7 +638,7 @@ class Oauth extends AbstractApi
         $collection = new Assert\Collection([]);
         $collection->fields['grant_type'] = new Assert\Optional([
             new Assert\NotBlank(),
-            new Assert\Choice(choices: ['password', 'authorization_code', 'refresh_token', 'device_code']),
+            new Assert\Choice(choices: ['password', 'authorization_code', 'refresh_token', 'device_code', GrantType::TOKEN_EXCHANGE->value]),
         ]);
         $collection->fields['client_id'] = new Assert\Required([
             new Assert\NotBlank()
@@ -561,6 +688,18 @@ class Oauth extends AbstractApi
             ]);
             $collection->fields['device_code'] = new Assert\Required([
                 new Assert\NotBlank()
+            ]);
+        } elseif ($type == GrantType::TOKEN_EXCHANGE->value) {
+            $collection->fields['subject_token'] = new Assert\Required([
+                new Assert\NotBlank(),
+                new Assert\Type('string'),
+            ]);
+            $collection->fields['subject_token_type'] = new Assert\Required([
+                new Assert\NotBlank(),
+                new Assert\Choice(choices: self::SUBJECT_TOKEN_TYPES),
+            ]);
+            $collection->fields['superuser'] = new Assert\Optional([
+                new Assert\Type('bool'),
             ]);
         }
         return $collection;
