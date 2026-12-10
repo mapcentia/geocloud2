@@ -543,6 +543,9 @@ class Oauth extends AbstractApi
             }
             $database = $databases[0];
         }
+        if (!ProviderLogin::isDatabaseName($database)) {
+            return self::error("invalid_request", "database is not a valid database name", 400);
+        }
         // Refuse before the database is touched.
         if (!$claims->allows($database, $asOwner)) {
             return self::error("invalid_grant", $asOwner ? "The provider token does not allow signing in as owner of $database" : "The provider token does not allow the database $database", 400);
@@ -569,6 +572,10 @@ class Oauth extends AbstractApi
             $row = ProviderLogin::login($claims, $database, $asOwner);
         } catch (GC2Exception $e) {
             return self::error("invalid_grant", $e->getMessage(), 400);
+        } catch (\Throwable $e) {
+            // Not GC2's own error: its message may carry database detail, so it is only logged.
+            error_log('Token exchange failed: ' . $e::class . ': ' . $e->getMessage());
+            return self::error("server_error", "The sign-in could not be completed", 500);
         }
 
         $userGroup = $asOwner ? null : new UserModel(parentDb: $database, connection: new Connection(database: $database))

@@ -21,13 +21,25 @@ use app\models\User;
  */
 final class ProviderLogin
 {
+    /** A database name as GC2 makes them; anything else is refused before it reaches a connection. */
+    private const DATABASE_NAME = '/^[A-Za-z0-9_\-]+$/';
+
+    public static function isDatabaseName(string $database): bool
+    {
+        return preg_match(self::DATABASE_NAME, $database) === 1;
+    }
+
     /**
      * @return array the users row (SELECT * FROM users) after creation, properties and ACL sync
-     * @throws GC2Exception DATABASE_NOT_ALLOWED (400), OWNER_NOT_ALLOWED (400), USER_NOT_FOUND (404),
-     *   INVALID_PROVIDER_TOKEN (400) when a new sub-user cannot be created from the claims
+     * @throws GC2Exception DATABASE_NOT_ALLOWED (400, also for a name that is not a database name),
+     *   OWNER_NOT_ALLOWED (400), USER_NOT_FOUND (404), INVALID_PROVIDER_TOKEN (400) when a new sub-user
+     *   cannot be created from the claims
      */
     public static function login(ProviderClaims $claims, string $database, bool $asOwner): array
     {
+        if (!self::isDatabaseName($database)) {
+            throw new GC2Exception('The database name is not valid', 400, null, 'DATABASE_NOT_ALLOWED');
+        }
         if (!$claims->allows($database, false)) {
             throw new GC2Exception("The provider token does not allow the database $database", 400, null, 'DATABASE_NOT_ALLOWED');
         }
@@ -121,15 +133,17 @@ final class ProviderLogin
                 'parentdb' => $database,
                 'subuser' => true,
             ]);
-        } catch (GC2Exception $e) {
-            // A concurrent first login may have created it in the meantime.
+        } catch (\Throwable $e) {
+            // A concurrent first login may have created it in the meantime (the INSERT then fails), and a
+            // failure after the INSERT (e.g. the sign-up mail) leaves the user in place: look it up again.
+            // The message may carry database detail: log it, answer with a code only.
+            error_log('Provider login could not create the user: ' . $e::class . ': ' . $e->getMessage());
             $row = self::findSubUser($user, $name, $database);
             if ($row !== null) {
                 return $row;
             }
-            // The model's message may carry database detail: log it, answer with the error code only.
-            error_log('Provider login could not create the user: ' . $e->getMessage());
-            throw new GC2Exception('The user could not be created (' . $e->getErrorCode() . ')', 400, $e, 'INVALID_PROVIDER_TOKEN');
+            $code = $e instanceof GC2Exception ? $e->getErrorCode() : 'USER_CREATION_FAILED';
+            throw new GC2Exception('The user could not be created (' . $code . ')', 400, null, 'INVALID_PROVIDER_TOKEN');
         }
         $row = self::findSubUser($user, $name, $database);
         if ($row === null) {

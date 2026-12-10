@@ -16,6 +16,21 @@ class OpenIdProviderClaimsTest extends Unit
         return new ProviderClaims(json_decode(json_encode((object)$claims)));
     }
 
+    public function testLoginRefusesAStringThatIsNotADatabaseName(): void
+    {
+        $this->assertTrue(\app\inc\openid\ProviderLogin::isDatabaseName('kc_owner-1'));
+        foreach (['kc;db', 'kc=db', 'kc db', ''] as $database) {
+            $this->assertFalse(\app\inc\openid\ProviderLogin::isDatabaseName($database));
+            try {
+                \app\inc\openid\ProviderLogin::login($this->c(['database' => '*', 'preferred_username' => 'u']), $database, false);
+                $this->fail('Expected DATABASE_NOT_ALLOWED');
+            } catch (GC2Exception $e) {
+                $this->assertSame('DATABASE_NOT_ALLOWED', $e->getErrorCode());
+                $this->assertSame(400, $e->getCode());
+            }
+        }
+    }
+
     public function testDatabaseListWithoutOwner(): void
     {
         $p = $this->c(['database' => 'a, b', 'preferred_username' => 'u']);
