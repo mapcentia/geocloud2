@@ -27,7 +27,8 @@ final class ClaimAclSync
      * @param array|null $aclForDatabase the database's entry of claim_acl.json
      * @return array{grants: array<string, 'read'|'write'>|null, memberships: string[]|null}
      *   grants: null when there is no ACL or no claim matches; otherwise relation => read|write.
-     *   memberships: null when no matching key defines __membership; otherwise the groups (may be empty).
+     *   memberships: null when no claim matches any key; otherwise the merged __membership lists of the
+     *   matching keys (an empty list clears usergroup).
      */
     public static function plan(?array $aclForDatabase, stdClass $claims): array
     {
@@ -48,15 +49,15 @@ final class ClaimAclSync
             }
         }
 
+        // As Session::startWithToken(): any matching key governs the user group; the groups are the
+        // merged __membership lists of the matching keys, and an empty list clears usergroup.
         $memberships = null;
-        foreach ($claimAcl->allMembershipKeys($claims) ?? [] as $key) {
-            if (!isset($aclForDatabase[$key]['__membership']) || !is_array($aclForDatabase[$key]['__membership'])) {
-                continue;
-            }
-            $memberships ??= [];
-            foreach ($aclForDatabase[$key]['__membership'] as $group) {
-                if (is_string($group) && $group !== '' && !in_array($group, $memberships, true)) {
-                    $memberships[] = $group;
+        $membershipKeys = $claimAcl->allMembershipKeys($claims);
+        if ($membershipKeys) {
+            $memberships = [];
+            foreach ($membershipKeys as $key) {
+                if (!empty($aclForDatabase[$key]['__membership'])) {
+                    $memberships = array_merge($memberships, $aclForDatabase[$key]['__membership']);
                 }
             }
         }
