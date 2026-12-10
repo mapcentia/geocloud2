@@ -11,6 +11,9 @@ namespace app\auth\types;
 
 enum GrantType: string
 {
+    /** The name RFC 8628 gives the device grant. DEVICE_CODE is the short name GC2 started with; both are accepted. */
+    public const string DEVICE_CODE_URN = 'urn:ietf:params:oauth:grant-type:device_code';
+
     case PASSWORD = 'password';
     case  AUTHORIZATION_CODE = 'authorization_code';
     case REFRESH_TOKEN = 'refresh_token';
