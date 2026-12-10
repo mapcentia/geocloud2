@@ -38,6 +38,7 @@ class OpenIdStub extends Module
         }
         $this->loadOrCreateKey();
         @unlink($dir . '/id_token.txt');
+        @unlink($dir . '/token_request.json');
 
         // A stub left running by an earlier (crashed) run serves the same directory: reuse it.
         if ($this->stubAnswers()) {
@@ -110,6 +111,14 @@ class OpenIdStub extends Module
             mkdir($dir, 0700, true);
         }
         file_put_contents($dir . '/id_token.txt', $jwt);
+    }
+
+    /** The form fields of the last request to the stub's token endpoint; [] when there was none. */
+    public function grabStubTokenRequest(): array
+    {
+        $body = @file_get_contents($this->stubDir() . '/token_request.json');
+        $fields = $body === false ? null : json_decode($body, true);
+        return is_array($fields) ? $fields : [];
     }
 
     /** True when the server under test is configured with the stub as its OpenID provider. */

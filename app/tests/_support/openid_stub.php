@@ -44,6 +44,8 @@ if ($method === 'GET' && $path === '/jwks') {
 }
 
 if ($method === 'POST' && $path === '/token') {
+    // Kept so a Cest can check what the server sent (client secret, PKCE verifier, redirect_uri).
+    file_put_contents($dir . '/token_request.json', json_encode($_POST));
     $idToken = @file_get_contents($dir . '/id_token.txt');
     stubJson(200, json_encode([
         'access_token' => 'stub',

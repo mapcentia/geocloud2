@@ -1,3 +1,9 @@
+{% if openid_label %}
+    <h1 class="h3 mb-3 fw-normal">Please sign in</h1>
+    <a class="btn btn-primary w-100 py-2 mt-3 d-flex justify-content-center align-items-center gap-1"
+       href="/openid/start?client_id={{ client_id|url_encode }}{% if parentdb %}&parentdb={{ parentdb|url_encode }}{% endif %}{% if response_type %}&response_type={{ response_type|url_encode }}{% endif %}{% if redirect_uri %}&redirect_uri={{ redirect_uri|url_encode }}{% endif %}{% if state %}&state={{ state|url_encode }}{% endif %}{% if code_challenge %}&code_challenge={{ code_challenge|url_encode }}{% endif %}{% if code_challenge_method %}&code_challenge_method={{ code_challenge_method|url_encode }}{% endif %}{% if action %}&action={{ action|url_encode }}{% endif %}"><i
+                class="bi bi-box-arrow-in-right"></i> Continue with {{ openid_label }}</a>
+{% else %}
 <form hx-post="/signin">
     <h1 class="h3 mb-3 fw-normal">Please sign in</h1>
 
@@ -81,4 +87,5 @@
            href="/google/start?client_id={{ client_id|e }}{% if parentdb %}&parentdb={{ parentdb|url_encode }}{% endif %}{% if response_type %}&response_type={{ response_type|e }}{% endif %}{% if redirect_uri %}&redirect_uri={{ redirect_uri|url_encode }}{% endif %}{% if state %}&state={{ state|e }}{% endif %}{% if code_challenge %}&code_challenge={{ code_challenge|e }}{% endif %}{% if code_challenge_method %}&code_challenge_method={{ code_challenge_method|e }}{% endif %}{% if action %}&action={{ action|e }}{% endif %}"><i
                     class="bi bi-google"></i> Continue with Google</a>
     </div>
+{% endif %}
 {% endif %}

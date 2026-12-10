@@ -1,4 +1,4 @@
-<?php  //[STAMP] 0dbd703e24700b2e74f2a9a82d4b5d37
+<?php  //[STAMP] 7fb379edf2d00544abac02737b187f1c
 // phpcs:ignoreFile
 namespace _generated;
 
@@ -1793,6 +1793,17 @@ trait ApiTesterActions
     /**
      * [!] Method is generated. Documentation taken from corresponding module.
      *
+     Forgets every cookie, so the next request comes from a browser without a session.
+     * @see \Helper\Api::resetCookies()
+     */
+    public function resetCookies(): void {
+        $this->getScenario()->runStep(new \Codeception\Step\Action('resetCookies', func_get_args()));
+    }
+
+ 
+    /**
+     * [!] Method is generated. Documentation taken from corresponding module.
+     *
      *
      * @see \Helper\OpenIdStub::startOpenIdStub()
      */
@@ -1831,6 +1842,17 @@ trait ApiTesterActions
      */
     public function setStubIdToken(string $jwt): void {
         $this->getScenario()->runStep(new \Codeception\Step\Action('setStubIdToken', func_get_args()));
+    }
+
+ 
+    /**
+     * [!] Method is generated. Documentation taken from corresponding module.
+     *
+     The form fields of the last request to the stub's token endpoint; [] when there was none.
+     * @see \Helper\OpenIdStub::grabStubTokenRequest()
+     */
+    public function grabStubTokenRequest(): array {
+        return $this->getScenario()->runStep(new \Codeception\Step\Action('grabStubTokenRequest', func_get_args()));
     }
 
  

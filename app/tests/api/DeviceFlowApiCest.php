@@ -170,13 +170,21 @@ class DeviceFlowApiCest
         $I->seeResponseContains('&quot;social_signup&quot;:');
     }
 
-    // The social login links on the sign-in form carry the device action.
+    // The social login links on the sign-in form carry the device action. On a server that signs in
+    // through an OpenID provider, its button replaces the form and the social links, and carries it.
     public function shouldRenderSocialLinksForDevice(ApiTester $I)
     {
+        $provider = $I->haveOpenIdStubConfigured();
         $I->haveHttpHeader('Content-Type', 'application/x-www-form-urlencoded');
         $I->sendPOST('/signin', ['action' => 'device', 'social_signup' => 'true']);
         $I->seeResponseCodeIs(HttpCode::OK);
-        $I->seeResponseContains('/github/start?');
+        if ($provider) {
+            $I->seeResponseContains('/openid/start?');
+            $I->dontSeeResponseContains('/github/start?');
+            $I->dontSeeResponseContains('type="password"');
+        } else {
+            $I->seeResponseContains('/github/start?');
+        }
         $I->seeResponseContains('action=device');
     }
 }

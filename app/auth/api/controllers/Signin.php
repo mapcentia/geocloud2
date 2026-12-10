@@ -17,6 +17,7 @@ use app\conf\App;
 use app\inc\Cache;
 use app\inc\Connection;
 use app\inc\Jwt;
+use app\inc\openid\ProviderConfig;
 use app\inc\Route2;
 use app\inc\Session;
 use app\models\Client;
@@ -101,7 +102,7 @@ class Signin extends AbstractApi
                 echo "<div id='alert' hx-swap-oob='true'>" . $this->twig->render('error.html.twig', ['message' => $e->getMessage()]) . "</div>";
                 echo "<div id='forgot' hx-swap-oob='true'><a href='/forgot?parentdb={$_POST['parentdb']}'>Forgot the password?</a></div>";
             }
-            echo $this->twig->render('signin.html.twig', [...$res ?? [], ...$_POST]);
+            echo $this->twig->render('signin.html.twig', [...$res ?? [], ...$_POST, 'openid_label' => $this->openIdLabel()]);
             return $this->emptyResponse();
 
         } elseif ($_POST['database'] && $_POST['user'] && $_POST['password'] && $_POST['tf_code']) {
@@ -111,12 +112,12 @@ class Signin extends AbstractApi
             try {
                 $val = $userObj->getCode($key);
                 if (!hash_equals((string)$val, (string)$_POST['tf_code'])) {
-                    echo $this->twig->render('signin.html.twig', [...$res, ...$_POST]);
+                    echo $this->twig->render('signin.html.twig', [...$res, ...$_POST, 'openid_label' => $this->openIdLabel()]);
                     echo "<div id='alert' hx-swap-oob='true'>" . $this->twig->render('error.html.twig', ['message' => 'One-time code is wrong']) . "</div>";
                     return $this->emptyResponse();
                 }
             } catch (Exception $e) {
-                echo $this->twig->render('signin.html.twig', [...$res, ...$_POST]);
+                echo $this->twig->render('signin.html.twig', [...$res, ...$_POST, 'openid_label' => $this->openIdLabel()]);
                 echo "<div id='alert' hx-swap-oob='true'>" . $this->twig->render('error.html.twig', ['message' => 'Could not find the one-time code. Maybe it has expired or already used']) . "</div>";
                 return $this->emptyResponse();
             }
@@ -128,7 +129,7 @@ class Signin extends AbstractApi
                 (new SessionModel())->start($_POST['user'], $_POST['password'], "public", $_POST['database']);
                 header('HX-Refresh: true');
             } catch (Exception) {
-                echo $this->twig->render('signin.html.twig', [...$res, ...$_POST]);
+                echo $this->twig->render('signin.html.twig', [...$res, ...$_POST, 'openid_label' => $this->openIdLabel()]);
                 echo "<div id='alert' hx-swap-oob='true'>" . $this->twig->render('error.html.twig', ['message' => 'Wrong password']) . "</div>";
             }
             return $this->emptyResponse();
@@ -145,18 +146,28 @@ class Signin extends AbstractApi
                 }
                 if (!$check) {
                     echo "<div id='alert' hx-swap-oob='true'>" . $this->twig->render('error.html.twig', ['message' => 'User doesn\'t exists']) . "</div>";
-                    echo $this->twig->render('signin.html.twig', [...$_POST]);
+                    echo $this->twig->render('signin.html.twig', [...$_POST, 'openid_label' => $this->openIdLabel()]);
                     return $this->emptyResponse();
                 }
-                echo $this->twig->render('signin.html.twig', [...$res, ...$_POST]);
+                echo $this->twig->render('signin.html.twig', [...$res, ...$_POST, 'openid_label' => $this->openIdLabel()]);
             } catch (Exception $e) {
                 echo "<div id='alert' hx-swap-oob='true'>" . $this->twig->render('error.html.twig', ['message' => 'User doesn\'t exists']) . "</div>";
-                echo $this->twig->render('signin.html.twig', [...$_POST]);
+                echo $this->twig->render('signin.html.twig', [...$_POST, 'openid_label' => $this->openIdLabel()]);
             }
         } else {
-            echo $this->twig->render('signin.html.twig', [...$_POST]);
+            echo $this->twig->render('signin.html.twig', [...$_POST, 'openid_label' => $this->openIdLabel()]);
         }
         return $this->emptyResponse();
+    }
+
+    /**
+     * The provider button's text when the server can sign in through the OpenID provider, else ''.
+     * Set last in every render so a posted value cannot replace it.
+     */
+    private function openIdLabel(): string
+    {
+        $config = ProviderConfig::fromApp();
+        return $config?->canBroker() ? $config->label : '';
     }
 
     public function put_index(): Response

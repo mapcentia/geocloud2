@@ -434,7 +434,7 @@ class Session extends Model
      * @return void
      * @throws \Throwable
      */
-    private static function setSessionVars(array $row, ?string $schema): void
+    public static function setSessionVars(array $row, ?string $schema): void
     {
 
         $_SESSION['zone'] = $row['zone'];
