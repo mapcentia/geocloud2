@@ -141,6 +141,13 @@ function setHeaders(): void
 
 // Setup host
 App::$param['protocol'] = App::$param['protocol'] ?? Util::protocol();
+// The host as App.php sets it, before the request fills in a default: /api/v4/options gives
+// it to clients as the address browsers use, and a caller on an internal address must not
+// get that address back. Kept once, so a resident worker does not pick up the default
+// of an earlier request.
+if (!array_key_exists('configuredHost', App::$param)) {
+    App::$param['configuredHost'] = App::$param['host'] ?? null;
+}
 App::$param['host'] = App::$param['host'] ?? App::$param['protocol'] . "://" . $_SERVER['SERVER_NAME'] . ($_SERVER['SERVER_PORT'] != "80" && $_SERVER['SERVER_PORT'] != "443" ? ":" . $_SERVER["SERVER_PORT"] : "");
 App::$param['userHostName'] = App::$param['userHostName'] ?? App::$param['host'];
 

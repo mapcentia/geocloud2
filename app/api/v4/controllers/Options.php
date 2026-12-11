@@ -38,7 +38,7 @@ use Override;
 #[OA\Schema(
     schema: "Options",
     description: "Server settings for map clients. Read without a token, so everything in it is public.",
-    required: ["base_layers", "map_attribution", "sub_domains_for_tiles", "open_id", "client_keys"],
+    required: ["base_layers", "map_attribution", "sub_domains_for_tiles", "open_id", "client_keys", "host"],
     properties: [
         new OA\Property(property: "base_layers", description: "The base layers configured on the server, in the order they are offered. Each has at least `id` and `name`; an entry may carry more (for example `db`, `host`, `abstract`) as it is configured.", type: "array", items: new OA\Items(type: "object", additionalProperties: true), example: [["id" => "osm", "name" => "OSM"]]),
         new OA\Property(property: "map_attribution", description: "Attribution to show in the map. May contain HTML.", type: ["string", "null"], example: "Powered by <a href=\"https://example.com\">Example</a>"),
@@ -62,6 +62,7 @@ use Override;
                 new OA\Property(property: "app_code", type: ["string", "null"]),
             ], type: ["object", "null"]),
         ], type: "object"),
+        new OA\Property(property: "host", description: "The address browsers reach this server on: scheme, host name and port, without a trailing slash. It is the `host` setting of the server, never taken from the request, so a client that calls the server on an internal address still gets the public one. Null when the server has no `host` set; the client then uses the address it already has.", type: ["string", "null"], example: "https://gc2.example.com"),
     ],
     type: "object"
 )]
@@ -84,7 +85,7 @@ class Options extends AbstractApi
         $this->resource = 'options';
     }
 
-    #[OA\Get(path: '/api/v4/options', operationId: 'getOptions', description: "Get the server settings a map client needs before anyone has signed in: base layers, attribution, tile sub-domains, OpenID Connect sign-in and the third-party keys the browser uses. No token is needed. A browser may reuse the answer for 5 minutes (`Cache-Control: private, max-age=300`). Replaces the script `/api/v1/baselayerjs`.", summary: 'Get server settings for map clients', tags: ['Options'],
+    #[OA\Get(path: '/api/v4/options', operationId: 'getOptions', description: "Get the server settings a map client needs before anyone has signed in: base layers, attribution, tile sub-domains, OpenID Connect sign-in, the third-party keys the browser uses and the public address of the server. No token is needed. A browser may reuse the answer for 5 minutes (`Cache-Control: private, max-age=300`). Replaces the script `/api/v1/baselayerjs`.", summary: 'Get server settings for map clients', tags: ['Options'],
         responses: [
             new OA\Response(response: 200, description: 'Ok', content: new OA\JsonContent(ref: "#/components/schemas/Options")),
         ],
@@ -129,6 +130,9 @@ class Options extends AbstractApi
                 'digital_globe' => $string($param['digitalGlobeKey'] ?? null),
                 'here' => $here,
             ],
+            // "configuredHost" is "host" as App.php sets it (public/index.php); "host" itself
+            // may be a default made from the request, which is wrong for a caller on an internal address.
+            'host' => ($host = $string($param['configuredHost'] ?? null)) !== null && rtrim($host, '/') !== '' ? rtrim($host, '/') : null,
         ];
     }
 

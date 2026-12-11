@@ -15,6 +15,12 @@ class App
 
         "memoryLimit" => "512M",
 
+        // The public address of this server: scheme, host name and port, no trailing slash.
+        // Used in links, sign-in redirects and as token issuer, and given to map clients
+        // by /api/v4/options. Without it the address of each request is used, and
+        // /api/v4/options gives null.
+        // "host" => "https://gc2.example.com",
+
         //Server path where GeoCLoud is installed.
         "path" => "/var/www/geocloud2/",
 

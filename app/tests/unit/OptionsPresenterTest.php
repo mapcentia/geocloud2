@@ -25,8 +25,10 @@ class OptionsPresenterTest extends Unit
             'bingApiKey' => 'bing', 'googleApiKey' => 'google', 'digitalGlobeKey' => 'dg',
             'hereApp' => ['App_Id' => 'id', 'App_Code' => 'code'],
             'masterPw' => 'secret', 'host' => 'http://internal', 'gc2scheduler' => ['x' => 1],
+            'configuredHost' => 'https://gc2.example.com/',
         ]);
-        $this->assertSame(['base_layers', 'map_attribution', 'sub_domains_for_tiles', 'open_id', 'client_keys'], array_keys($out));
+        $this->assertSame(['base_layers', 'map_attribution', 'sub_domains_for_tiles', 'open_id', 'client_keys', 'host'], array_keys($out));
+        $this->assertSame('https://gc2.example.com', $out['host']);
         $this->assertSame([['id' => 'osm', 'name' => 'OSM']], $out['base_layers']);
         $this->assertSame('Powered by x', $out['map_attribution']);
         $this->assertSame(['a', 'b'], $out['sub_domains_for_tiles']);
@@ -45,6 +47,16 @@ class OptionsPresenterTest extends Unit
         $this->assertNull($out['sub_domains_for_tiles']);
         $this->assertNull($out['open_id']);
         $this->assertSame(['bing' => null, 'google' => null, 'digital_globe' => null, 'here' => null], $out['client_keys']);
+        $this->assertNull($out['host']);
+    }
+
+    public function testHostIsTheConfiguredOneNeverTheRequestDefault(): void
+    {
+        // public/index.php fills "host" from the request when App.php has none
+        $this->assertNull(Options::present(['host' => 'http://gc2core:80'])['host']);
+        $this->assertNull(Options::present(['host' => 'http://gc2core:80', 'configuredHost' => null])['host']);
+        $this->assertNull(Options::present(['configuredHost' => '/'])['host']);
+        $this->assertSame('https://gc2.example.com:8443', Options::present(['configuredHost' => 'https://gc2.example.com:8443'])['host']);
     }
 
     public function testOpenIdIsPickedByNameSoAClientSecretStaysOnTheServer(): void
