@@ -1023,25 +1023,31 @@ class Layer extends Table
     }
 
     /**
-     * @return array
+     * The tags in use on the relations of the database, each once.
+     *
+     * A stored value that is not a JSON list is passed over, and so is an entry that is
+     * not a string or is blank. The lists are merged as they are, so a tag may hold a comma.
+     *
+     * @return array<string, mixed> success and data, a list of ["tag" => string]
      */
     public function getTags(): array
     {
         $sql = "SELECT tags FROM settings.geometry_columns_join WHERE tags NOTNULL AND tags <> 'null' AND tags <> '\"null\"'";
         $res = $this->prepare($sql);
         $this->execute($res);
-        $arr = array();
+        $tags = [];
         while ($row = $this->fetchRow($res)) {
-            if (isset($row["tags"]) && json_decode($row["tags"])) {
-                $arr[] = implode(",", json_decode($row["tags"]));
+            $list = json_decode($row["tags"] ?? 'null', true);
+            if (!is_array($list)) {
+                continue;
+            }
+            foreach ($list as $tag) {
+                if (is_string($tag) && trim($tag) !== '') {
+                    $tags[$tag] = true;
+                }
             }
         }
-        $arr = array_unique(explode(",", implode(",", $arr)));
-        $res = array();
-        foreach ($arr as $v) {
-            $res[]["tag"] = $v;
-        }
-        $response["data"] = $res;
+        $response["data"] = array_map(fn($tag) => ["tag" => (string)$tag], array_keys($tags));
         $response["success"] = true;
         return $response;
     }
