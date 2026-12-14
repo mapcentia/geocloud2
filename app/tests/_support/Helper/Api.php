@@ -15,6 +15,12 @@ class Api extends Module
         return $cookie->getValue();
     }
 
+    /** Forgets every cookie, so the next request comes from a browser without a session. */
+    public function resetCookies(): void
+    {
+        $this->getClient()->getCookieJar()->clear();
+    }
+
     /**
      * @return \Symfony\Component\HttpKernel\Client|Client $client
      */

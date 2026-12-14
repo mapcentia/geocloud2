@@ -3,6 +3,7 @@ modules:
     enabled:
         - Asserts
         - \Helper\Api
+        - \Helper\OpenIdStub
         - REST:
             url: http://localhost:80
             depends: PhpBrowser

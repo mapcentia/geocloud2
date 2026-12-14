@@ -15,6 +15,12 @@ class App
 
         "memoryLimit" => "512M",
 
+        // The public address of this server: scheme, host name and port, no trailing slash.
+        // Used in links, sign-in redirects and as token issuer, and given to map clients
+        // by /api/v4/options. Without it the address of each request is used, and
+        // /api/v4/options gives null.
+        // "host" => "https://gc2.example.com",
+
         //Server path where GeoCLoud is installed.
         "path" => "/var/www/geocloud2/",
 
@@ -237,6 +243,27 @@ class App
         // this server's own host, hosts under sessionDomain and the redirect URIs
         // registered on the OAuth client. Host names only, e.g. "app.example.com".
         "redirectUriHosts" => [],
+
+        // Login through an external OpenID provider (e.g. Keycloak). Uncomment and fill in.
+        // "openIdConfig" => [
+        //     "clientId" => "gc2",                      // client id registered at the provider
+        //     "clientSecret" => "change-me",            // server only. When set, the provider button is shown on the sign-in page
+        //     // Optional: a separate, confidential provider client for GC2's own sign-in page.
+        //     // "clientSecret" is then its secret, and "clientId" can stay a public client
+        //     // for logins that run in the browser. Defaults to "clientId".
+        //     "brokerClientId" => "gc2-broker",
+        //     "label" => "OpenID",                      // text of the sign-in button (default "OpenID")
+        //     "metaDataUri" => "https://idp.example.com/realms/example/.well-known/openid-configuration",
+        //     "scope" => "openid email profile",        // default
+        //     "authUri" => "https://idp.example.com/realms/example/protocol/openid-connect/auth",
+        //     "tokenUri" => "https://idp.example.com/realms/example/protocol/openid-connect/token",
+        //     "logoutUri" => "https://idp.example.com/realms/example/protocol/openid-connect/logout",
+        //     "host" => "https://gc2.example.com",
+        //     "redirectUris" => ["https://gc2.example.com/auth/callback"],
+        //     // Further provider clients whose tokens the token-exchange grant accepts.
+        //     // Without it only "clientId" and "brokerClientId" are accepted.
+        //     "trustedClientIds" => ["portal"],
+        // ],
 
         // Meta properties
         "vidiUrl" => "http://127.0.0.1:3000",

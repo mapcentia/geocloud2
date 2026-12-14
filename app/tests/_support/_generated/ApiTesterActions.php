@@ -1,4 +1,4 @@
-<?php  //[STAMP] 03539915bacf6916d69c4c51b731e88e
+<?php  //[STAMP] 7fb379edf2d00544abac02737b187f1c
 // phpcs:ignoreFile
 namespace _generated;
 
@@ -1787,6 +1787,83 @@ trait ApiTesterActions
      */
     public function capturePHPSESSID() {
         return $this->getScenario()->runStep(new \Codeception\Step\Action('capturePHPSESSID', func_get_args()));
+    }
+
+ 
+    /**
+     * [!] Method is generated. Documentation taken from corresponding module.
+     *
+     Forgets every cookie, so the next request comes from a browser without a session.
+     * @see \Helper\Api::resetCookies()
+     */
+    public function resetCookies(): void {
+        $this->getScenario()->runStep(new \Codeception\Step\Action('resetCookies', func_get_args()));
+    }
+
+ 
+    /**
+     * [!] Method is generated. Documentation taken from corresponding module.
+     *
+     *
+     * @see \Helper\OpenIdStub::startOpenIdStub()
+     */
+    public function startOpenIdStub(): void {
+        $this->getScenario()->runStep(new \Codeception\Step\Action('startOpenIdStub', func_get_args()));
+    }
+
+ 
+    /**
+     * [!] Method is generated. Documentation taken from corresponding module.
+     *
+     *
+     * @see \Helper\OpenIdStub::stopOpenIdStub()
+     */
+    public function stopOpenIdStub(): void {
+        $this->getScenario()->runStep(new \Codeception\Step\Action('stopOpenIdStub', func_get_args()));
+    }
+
+ 
+    /**
+     * [!] Method is generated. Documentation taken from corresponding module.
+     *
+     A provider token with the given claims; adds iss, exp (+300 s) and iat when absent.
+     * @see \Helper\OpenIdStub::openIdToken()
+     */
+    public function openIdToken(array $claims): string {
+        return $this->getScenario()->runStep(new \Codeception\Step\Action('openIdToken', func_get_args()));
+    }
+
+ 
+    /**
+     * [!] Method is generated. Documentation taken from corresponding module.
+     *
+     What the stub's token endpoint answers as id_token.
+     * @see \Helper\OpenIdStub::setStubIdToken()
+     */
+    public function setStubIdToken(string $jwt): void {
+        $this->getScenario()->runStep(new \Codeception\Step\Action('setStubIdToken', func_get_args()));
+    }
+
+ 
+    /**
+     * [!] Method is generated. Documentation taken from corresponding module.
+     *
+     The form fields of the last request to the stub's token endpoint; [] when there was none.
+     * @see \Helper\OpenIdStub::grabStubTokenRequest()
+     */
+    public function grabStubTokenRequest(): array {
+        return $this->getScenario()->runStep(new \Codeception\Step\Action('grabStubTokenRequest', func_get_args()));
+    }
+
+ 
+    /**
+     * [!] Method is generated. Documentation taken from corresponding module.
+     *
+     True when the server under test is configured with the stub as its OpenID provider.
+     * @see \Helper\OpenIdStub::haveOpenIdStubConfigured()
+     */
+    public function haveOpenIdStubConfigured(): bool {
+        return $this->getScenario()->runStep(new \Codeception\Step\Action('haveOpenIdStubConfigured', func_get_args()));
     }
 
  

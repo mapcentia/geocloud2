@@ -21,7 +21,9 @@ class OptionsV4ApiCest
         $I->seeHttpHeader('Cache-Control', 'private, max-age=300');
         $I->dontSeeHttpHeader('Pragma');
         $options = json_decode($I->grabResponse(), true);
-        $I->assertSame(['base_layers', 'map_attribution', 'sub_domains_for_tiles', 'open_id', 'client_keys'], array_keys($options));
+        $I->assertSame(['base_layers', 'map_attribution', 'sub_domains_for_tiles', 'open_id', 'client_keys', 'host'], array_keys($options));
+        // The configured public address or null, never one made from the request
+        $I->assertTrue($options['host'] === null || (bool)preg_match('#^https?://[^/]+$#', $options['host']));
         $I->assertTrue(array_is_list($options['base_layers']));
         $I->assertSame(['bing', 'google', 'digital_globe', 'here'], array_keys($options['client_keys']));
     }
