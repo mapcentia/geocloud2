@@ -47,11 +47,11 @@ use Throwable;
             type: 'object',
             additionalProperties: new OA\AdditionalProperties(
                 properties: [
-                    new OA\Property(property: 'title', description: 'Human-readable relation title.', type: 'string'),
-                    new OA\Property(property: 'abstract', description: 'Description or summary of the relation.', type: 'string'),
-                    new OA\Property(property: 'group', description: 'Logical grouping (e.g. for UI categorization).', type: 'string'),
+                    new OA\Property(property: 'title', description: 'Human-readable relation title. Patch `null` to clear it.', type: ['string', 'null']),
+                    new OA\Property(property: 'abstract', description: 'Description or summary of the relation. Patch `null` to clear it.', type: ['string', 'null']),
+                    new OA\Property(property: 'group', description: 'Logical grouping (e.g. for UI categorization). Patch `null` to take the relation out of its group. The groups in use are listed by `GET /api/v4/meta-values`.', type: ['string', 'null']),
                     new OA\Property(property: 'sort_id', description: 'Sorting weight for presentation.', type: 'integer'),
-                    new OA\Property(property: 'tags', description: 'Arbitrary classification tags.', type: 'array', items: new OA\Items(type: 'string')),
+                    new OA\Property(property: 'tags', description: 'Arbitrary classification tags. Patch `null` or `[]` to remove them all. The tags in use are listed by `GET /api/v4/meta-values`.', type: ['array', 'null'], items: new OA\Items(type: 'string')),
                     new OA\Property(property: 'properties', description: 'Free-form key/value metadata.', type: 'object'),
                     new OA\Property(property: 'authentication', description: "Who may access the relation's data through the public services (OWS, WFS, OGC API, SQL, tiles). `Write`: anyone reads, writing needs credentials. `Read/write`: reading and writing need credentials. `None`: anyone reads and writes. Returned with a token; set by the database owner. The read-only `_authentication` carries the same value on all routes.", type: 'string', enum: ['Write', 'Read/write', 'None'], example: 'Write'),
                     new OA\Property(property: 'enable_ows', description: 'Whether the relation is served as a layer through OWS (WMS/WFS). Returned with a token; set by the database owner.', type: 'boolean', example: true),
@@ -153,6 +153,11 @@ class Meta extends AbstractApi
         'title' => 'f_table_title', 'abstract' => 'f_table_abstract', 'group' => 'layergroup', 'sort_id' => 'sort_id',
         'tags' => 'tags', 'properties' => 'meta', 'elasticsearch' => 'elasticsearch',
     ];
+    /**
+     * The COLUMNS a null in a PATCH clears. The others keep their value: `properties` is
+     * merged key by key, `elasticsearch` is cleared with {} and `sort_id` has no empty value.
+     */
+    public const array NULL_CLEARS = ['title', 'abstract', 'group', 'tags'];
     /** Facts about the relation: read only. */
     public const array READ_ONLY = [
         'desc' => 'desc', '_uuid' => 'uuid', '_schema' => 'f_table_schema', '_rel' => 'f_table_name',
@@ -339,8 +344,9 @@ class Meta extends AbstractApi
             $out['_key_'] = $row['_key_'];
         }
         foreach (self::COLUMNS as $name => $column) {
-            if (isset($row[$name])) {
-                $out[$column] = $row[$name];
+            // A null clears the ones in NULL_CLEARS; for the rest it is as if it was not sent
+            if (isset($row[$name]) || (in_array($name, self::NULL_CLEARS, true) && array_key_exists($name, $row))) {
+                $out[$column] = $row[$name] ?? null;
             }
         }
         // An empty elasticsearch object clears the per-column overrides (stored as NULL, not "[]").

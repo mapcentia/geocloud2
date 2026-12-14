@@ -120,4 +120,53 @@ class MetaV4ApiCest
         // Every name is always in the answer; a cleared mapping is null
         $I->assertNull($data['relations'][$rel]['elasticsearch']);
     }
+
+    /**
+     * PATCH null clears title, abstract, group and tags: without it a group set by
+     * mistake could never be taken off a relation again. What is not sent is left alone.
+     */
+    public function shouldClearDescriptiveMetadataWithNull(ApiTester $I)
+    {
+        $I->haveHttpHeader('Authorization', 'Bearer ' . $this->token);
+        $I->haveHttpHeader('Content-Type', 'application/json');
+        $rel = $this->schemaName . '.poi';
+        $read = function () use ($I, $rel): array {
+            $I->sendGET('/api/v4/meta/' . $rel);
+            $I->seeResponseCodeIs(HttpCode::OK);
+            return json_decode($I->grabResponse(), true)['relations'][$rel];
+        };
+
+        $I->stopFollowingRedirects();
+        $I->sendPATCH('/api/v4/meta', json_encode(['relations' => [$rel => [
+            'title' => 'Points', 'abstract' => 'Points of interest', 'group' => 'Stavefejl', 'tags' => ['a', 'b'], 'sort_id' => 7,
+        ]]]));
+        $I->seeResponseCodeIs(HttpCode::SEE_OTHER);
+        $I->startFollowingRedirects();
+        $meta = $read();
+        $I->assertSame(['Points', 'Points of interest', 'Stavefejl', ['a', 'b'], 7],
+            [$meta['title'], $meta['abstract'], $meta['group'], $meta['tags'], $meta['sort_id']]);
+
+        // Only the group: the rest is not in the body and stays
+        $I->stopFollowingRedirects();
+        $I->sendPATCH('/api/v4/meta', json_encode(['relations' => [$rel => ['group' => null]]]));
+        $I->seeResponseCodeIs(HttpCode::SEE_OTHER);
+        $I->startFollowingRedirects();
+        $meta = $read();
+        $I->assertNull($meta['group']);
+        $I->assertSame(['Points', 'Points of interest', ['a', 'b'], 7], [$meta['title'], $meta['abstract'], $meta['tags'], $meta['sort_id']]);
+        $I->sendGET('/api/v4/meta-values');
+        $I->assertNotContains('Stavefejl', json_decode($I->grabResponse(), true)['groups']);
+
+        $I->stopFollowingRedirects();
+        $I->sendPATCH('/api/v4/meta', json_encode(['relations' => [$rel => ['title' => null, 'abstract' => null, 'tags' => null]]]));
+        $I->seeResponseCodeIs(HttpCode::SEE_OTHER);
+        $I->startFollowingRedirects();
+        $meta = $read();
+        $I->assertNull($meta['title']);
+        $I->assertNull($meta['abstract']);
+        $I->assertEmpty($meta['tags']);
+        $I->assertSame(7, $meta['sort_id']);
+        $I->sendGET('/api/v4/meta-values');
+        $I->assertNotContains('a', json_decode($I->grabResponse(), true)['tags']);
+    }
 }
