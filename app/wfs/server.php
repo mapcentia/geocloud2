@@ -17,6 +17,7 @@ use app\conf\Connection as StaticConnection;
 use app\inc\BasicAuth;
 use app\inc\Connection;
 use app\inc\Input;
+use app\inc\Session;
 use app\inc\Util;
 use app\models\Authorization;
 use app\wfs\output\ExceptionReport;
@@ -41,6 +42,9 @@ function bootstrap_legacy_wfs(string $db, string $user, bool $parentUser): void
         }
     }
 
+    // Identified means Basic credentials (verified per layer in authorizeLayers and in the
+    // handlers) or a session for this database.
+    $identified = !empty(Input::getAuthUser()) || (Session::isAuth() && Session::getDatabase() === $db);
     $ctx = new Context(
         connection: new Connection(database: $db, schema: $schema),
         database: $db,
@@ -53,6 +57,9 @@ function bootstrap_legacy_wfs(string $db, string $user, bool $parentUser): void
         thePath: Util::thePath(),
         startTime: microtime(true),
         srs: $srs,
+        // Rules judge an anonymous request as "*". $user falls back to the database name
+        // when nobody is identified, and that name is the owner's.
+        geofenceUser: $identified ? $user : '*',
     );
 
     $writer = new GmlWriter(

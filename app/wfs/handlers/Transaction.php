@@ -152,6 +152,17 @@ final class Transaction implements HandlerInterface
 
                 $this->assertEditable($model, $typeName);
 
+                // Rules: a deny rule refuses the insert before anything is written; a limit
+                // rule is checked against the new row below. The service is "wfst", the name
+                // rules are stored under ("wfs" is not a service a rule can have).
+                $geofenceUser = $this->ctx->geofenceUser ?? $this->ctx->user;
+                $userFilter = new UserFilter($geofenceUser, 'wfst', 'insert', '*', $this->ctx->schema, $typeName);
+                $geofence = new Geofence($userFilter, $this->ctx->connection);
+                $authResult = $geofence->authorize($rules);
+                if (($authResult['access'] ?? '') === Geofence::DENY_ACCESS) {
+                    throw new OwsException("DENY for 'insert' on '{$this->ctx->schema}.{$typeName}' for '{$geofenceUser}' using 'wfst'");
+                }
+
                 // Build INSERT SQL
                 $tableSrid = $model->getGeometryColumns("{$this->ctx->schema}.{$typeName}", 'srid');
                 [$fields, $values, $gc2WorkflowFlag] = $this->buildInsertFieldsValues(
@@ -166,9 +177,6 @@ final class Transaction implements HandlerInterface
                 $newId = $row[$primary['attname']] ?? $row['gid'] ?? null;
 
                 // Geofence post-check (savepoint-safe inside outer transaction)
-                $userFilter = new UserFilter($this->ctx->geofenceUser ?? $this->ctx->user, 'wfs', 'insert', '*', $this->ctx->schema, $typeName);
-                $geofence = new Geofence($userFilter, $this->ctx->connection);
-                $authResult = $geofence->authorize($rules);
                 if (($authResult['access'] ?? '') === Geofence::LIMIT_ACCESS) {
                     $countSql = "SELECT count(*) FROM \"{$this->ctx->schema}\".\"{$typeName}\""
                         . " WHERE \"{$primary['attname']}\"=" . $model->quote((string)$newId)
@@ -381,7 +389,7 @@ final class Transaction implements HandlerInterface
             }
 
             // Geofence sandbox via savepoint (worker-safe, savepoint nests inside outer tx)
-            $userFilter = new UserFilter($this->ctx->geofenceUser ?? $this->ctx->user, 'wfs', 'update', '*', $this->ctx->schema, $typeName);
+            $userFilter = new UserFilter($this->ctx->geofenceUser ?? $this->ctx->user, 'wfst', 'update', '*', $this->ctx->schema, $typeName);
             $geofence = new Geofence($userFilter, $this->ctx->connection);
             $authResult = $geofence->authorize($rules);
             if (($authResult['access'] ?? '') === Geofence::LIMIT_ACCESS) {
@@ -527,7 +535,7 @@ final class Transaction implements HandlerInterface
             }
 
             // Geofence sandbox via savepoint
-            $userFilter = new UserFilter($this->ctx->geofenceUser ?? $this->ctx->user, 'wfs', 'delete', '*', $this->ctx->schema, $typeName);
+            $userFilter = new UserFilter($this->ctx->geofenceUser ?? $this->ctx->user, 'wfst', 'delete', '*', $this->ctx->schema, $typeName);
             $geofence = new Geofence($userFilter, $this->ctx->connection);
             $authResult = $geofence->authorize($rules);
             if (($authResult['access'] ?? '') === Geofence::LIMIT_ACCESS) {
