@@ -258,7 +258,10 @@ class Sql extends Controller
         }
 
         // Get rules and set them
-        $walkerRule = new TableWalkerRule(!empty($response["is_auth"]) ? $this->subUser ?: Connection::$param['postgisdb'] : "*", "sql", strtolower($operation), '');
+        // Rules are matched on the user name; "*" is the anonymous caller. The same identity
+        // goes to the limit check of a write below.
+        $ruleUser = !empty($response["is_auth"]) ? ($this->subUser ?: Connection::$param['postgisdb']) : "*";
+        $walkerRule = new TableWalkerRule($ruleUser, "sql", strtolower($operation), '');
         $rules = $rule->get();
         $walkerRule->setRules($rules);
         $select->dispatch($walkerRule);
@@ -270,7 +273,7 @@ class Sql extends Controller
             } else {
                 $split = explode(".", $usedRelations["updateAndDelete"][0]);
             }
-            $userFilter = new UserFilter($this->subUser ?: Connection::$param['postgisdb'], "sql", strtolower($operation), "*", $split[0], $split[1]);
+            $userFilter = new UserFilter($ruleUser, "sql", strtolower($operation), "*", $split[0], $split[1]);
             $geofence = new Geofence($userFilter, $this->api->connection);
             $auth = $geofence->authorize($rules);
             $finaleStatement = $factory->createFromAST($select, true)->getSql();
