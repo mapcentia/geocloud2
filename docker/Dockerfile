@@ -465,6 +465,7 @@ RUN cd dashboard \
 
 # Build GC2-app
 RUN cd gc2-app \
+    && git pull \
     && npm install \
     && npm run build
 
