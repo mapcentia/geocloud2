@@ -174,9 +174,7 @@ class LayerClass extends AbstractLayerApi
     static public function getAssert(bool $allowId = true): Assert\Collection
     {
         $collection = new Assert\Collection([]);
-        $collection->fields['name'] = Input::getMethod() == 'post'
-            ? new Assert\Required([new Assert\Type('string'), new Assert\NotBlank()])
-            : new Assert\Optional([new Assert\Type('string'), new Assert\NotBlank()]);
+        $collection->fields['name'] = new Assert\Optional([new Assert\Type('string')]);
         $collection->fields['sortid'] = new Assert\Optional([new Assert\Type('integer')]);
         $keys = ['expression', 'minscaledenom', 'maxscaledenom', 'leader', 'leader_gridstep', 'leader_maxdistance', 'leader_color'];
         if ($allowId) {
