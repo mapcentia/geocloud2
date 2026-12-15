@@ -30,7 +30,7 @@ addBitmap.init = function () {
             $("#shape_uploader").pluploadQueue({
                 runtimes: 'html5',
                 url: '/controllers/upload/bitmap',
-                max_file_size: '4000mb',
+                max_file_size: '10000mb',
                 chunk_size: '1mb',
                 unique_names: true,
                 urlstream_upload: true,
