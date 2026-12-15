@@ -24,7 +24,10 @@ use app\inc\Jwt;
 use app\inc\Model;
 use app\inc\Route2;
 use app\inc\Util;
+use app\inc\snapshot\SnapshotAuthorizer;
 use app\models\Authorization;
+use app\models\Setting;
+use app\models\User;
 use OpenApi\Attributes as OA;
 use Throwable;
 
@@ -57,7 +60,7 @@ final class Mapcache extends AbstractApi
     #[OA\Parameter(name: 'path', description: 'MapCache service path, e.g. "wmts/1.0.0/my_schema.my_table/default/g20/8/136/78.png" or "wms".', in: 'path', required: false, schema: new OA\Schema(type: 'string'))]
     #[OA\Response(response: 200, description: 'Tile or MapCache response streamed from the backend')]
     #[OA\Response(response: 401, description: 'HTTP Basic authentication required')]
-    #[OA\Response(response: 403, description: 'Not authorized for the requested tileset')]
+    #[OA\Response(response: 403, description: 'Not authorized for the requested tileset, or a geofence deny/limit rule applies to an anonymous caller or sub-user (GEOFENCE_RULES_APPLY): tiles cannot honour a rule')]
     public function get_index(): StreamedResponse
     {
         return $this->stream();
@@ -363,6 +366,8 @@ final class Mapcache extends AbstractApi
         $identity = $bearer
             ? 'j:' . hash('sha256', $bearer)
             : ($basicUser ? 'b:' . hash('sha256', $basicUser . ':' . (Input::getAuthPw() ?? '')) : 'a');
+        // Rules can be bound to an IP range, so the decision belongs to the address as well.
+        $identity .= '|' . Util::clientIp();
         $cacheKey = $database . '_mapcacheauth_' . hash('sha256', $identity . '|' . $layer);
         $item = Cache::getItem($cacheKey);
         if ($item !== null && $item->isHit() && $item->get() === true) {
@@ -380,6 +385,9 @@ final class Mapcache extends AbstractApi
                 relName: $layer, transaction: false, isAuth: true,
                 subUser: $subUser, userGroup: $jwt['userGroup'] ?? null, rels: []
             );
+            if ($subUser !== null) {
+                $this->refuseWhenGeofenced($connection, $subUser, $jwt['userGroup'] ?? null, $layer);
+            }
         } else {
             // Anonymous or HTTP Basic — mirror Ows::authorizeLayers.
             $user = $basicUser ?: $database;
@@ -390,11 +398,43 @@ final class Mapcache extends AbstractApi
                 new BasicAuth(connection: $connection)->authenticate($layer, false);
             }
             // else: None/Read/Write layers are readable anonymously.
+            if (empty($basicUser)) {
+                $this->refuseWhenGeofenced($connection, '*', null, $layer);
+            } elseif ($basicUser !== $database) {
+                $settings = new Setting(connection: $connection)->get();
+                $groups = !empty($settings['data']->userGroups->{$basicUser})
+                    ? json_decode($settings['data']->userGroups->{$basicUser})
+                    : [];
+                $this->refuseWhenGeofenced($connection, $basicUser, new User()->getFullInheritance($groups, $database), $layer);
+            }
         }
 
         if ($item !== null) {
             $item->set(true)->expiresAfter(self::AUTH_CACHE_TTL);
             Cache::save($item);
+        }
+    }
+
+    /**
+     * A tile is rendered once and served to everybody, so it cannot honour a rule that denies
+     * the layer or narrows it to some rows. An anonymous caller or a sub-user that such a rule
+     * matches is refused the tiles, the same policy as for snapshots and the search index. The
+     * owner of the database, and a sub-user that owns the schema, are not bound by it.
+     *
+     * @param string $uid the sub-user, or "*" for an anonymous caller
+     * @param mixed $groups the groups of the sub-user, as the token or the settings hold them
+     * @throws GC2Exception 403 GEOFENCE_RULES_APPLY
+     */
+    private function refuseWhenGeofenced(Connection $connection, string $uid, mixed $groups, string $layer): void
+    {
+        [$schema, $table] = explode('.', $layer, 2);
+        $groups = is_array($groups) ? $groups : ($groups === null ? null : [$groups]);
+        if ($uid !== '*' && new Authorization(connection: $connection)->isOwner($uid, $groups, $schema)) {
+            return;
+        }
+        if (new SnapshotAuthorizer($connection)->isGeofenced($uid, $groups, $schema, $table)) {
+            $who = $uid === '*' ? 'without credentials' : 'to this user';
+            throw new GC2Exception("GEOFENCE_RULES_APPLY: Geofence rules apply to $layer; tiles are not available $who", 403, null, 'GEOFENCE_RULES_APPLY');
         }
     }
 
