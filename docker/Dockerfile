@@ -366,7 +366,9 @@ RUN set -e; cd app \
     && php -r "unlink('composer-setup.php');"
 
 ADD entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+# Gives cron jobs the container's environment back (see gc2-env.sh).
+ADD gc2-env.sh /usr/local/bin/gc2-env
+RUN chmod +x /entrypoint.sh /usr/local/bin/gc2-env
 ENTRYPOINT ["/entrypoint.sh"]
 
 # Symlink Dashboard
@@ -393,39 +395,43 @@ CMD ["/usr/bin/supervisord", "-c", "/etc/supervisor/conf.d/supervisord.conf"]
 ###############################################################################
 FROM mapserver AS cron
 
+# Every job runs through /usr/local/bin/gc2-env: cron (and sudo) drop the container's
+# environment, and with it a connection that is set through POSTGRES_* variables.
+# Keep the wrapper after "sudo -u www-data", and give its full path (cron's PATH is /usr/bin:/bin).
+
 # Clean up job for app/tmp
-RUN crontab -l 2>/dev/null | { cat; echo "0 0 * * * php -f /var/www/geocloud2/app/scripts/clean_tmp_dir.php > /proc/1/fd/1 2>&1"; } | crontab
+RUN crontab -l 2>/dev/null | { cat; echo "0 0 * * * /usr/local/bin/gc2-env php -f /var/www/geocloud2/app/scripts/clean_tmp_dir.php > /proc/1/fd/1 2>&1"; } | crontab
 # Clean up job for tmp tables
-RUN crontab -l 2>/dev/null | { cat; echo "0 0 * * * php -f /var/www/geocloud2/app/scripts/clean_scheduler_tables.php > /proc/1/fd/1 2>&1"; } | crontab
+RUN crontab -l 2>/dev/null | { cat; echo "0 0 * * * /usr/local/bin/gc2-env php -f /var/www/geocloud2/app/scripts/clean_scheduler_tables.php > /proc/1/fd/1 2>&1"; } | crontab
 # Keep app/wms/mapcache/mapcache.conf in sync with the per-database MapCache xml files (replaces the
 # watch_mapcache_changes.sh + reload.js watcher). Runs as root: it validates and gracefully reloads Apache.
-RUN crontab -l 2>/dev/null | { cat; echo "* * * * * php -f /var/www/geocloud2/app/scripts/mapcache_conf.php > /proc/1/fd/1 2>&1"; } | crontab
+RUN crontab -l 2>/dev/null | { cat; echo "* * * * * /usr/local/bin/gc2-env php -f /var/www/geocloud2/app/scripts/mapcache_conf.php > /proc/1/fd/1 2>&1"; } | crontab
 # Create scheduler report once a day
-RUN crontab -l 2>/dev/null | { cat; echo "0 6 * * * php -f /var/www/geocloud2/app/scripts/job_report.php > /proc/1/fd/1 2>&1"; } | crontab
+RUN crontab -l 2>/dev/null | { cat; echo "0 6 * * * /usr/local/bin/gc2-env php -f /var/www/geocloud2/app/scripts/job_report.php > /proc/1/fd/1 2>&1"; } | crontab
 # Run scheduler
-RUN crontab -l 2>/dev/null | { cat; echo "* * * * * sudo -u www-data php -f /var/www/geocloud2/app/scripts/scheduler.php > /proc/1/fd/1 2>&1"; } | crontab
+RUN crontab -l 2>/dev/null | { cat; echo "* * * * * sudo -u www-data /usr/local/bin/gc2-env php -f /var/www/geocloud2/app/scripts/scheduler.php > /proc/1/fd/1 2>&1"; } | crontab
 # Functions: enqueue due scheduled invocations, dispatch DB-event triggers, run the queue.
 # All three are DB/HTTP only (with functionRunner=HttpFunctionRunner the worker just
 # calls the gc2-function-runner service), so they run safely as www-data.
-RUN crontab -l 2>/dev/null | { cat; echo "* * * * * sudo -u www-data php -f /var/www/geocloud2/app/scripts/function_scheduler.php > /proc/1/fd/1 2>&1"; } | crontab
-RUN crontab -l 2>/dev/null | { cat; echo "* * * * * sudo -u www-data php -f /var/www/geocloud2/app/scripts/function_event_dispatcher.php > /proc/1/fd/1 2>&1"; } | crontab
-RUN crontab -l 2>/dev/null | { cat; echo "* * * * * sudo -u www-data php -f /var/www/geocloud2/app/scripts/function_worker.php > /proc/1/fd/1 2>&1"; } | crontab
+RUN crontab -l 2>/dev/null | { cat; echo "* * * * * sudo -u www-data /usr/local/bin/gc2-env php -f /var/www/geocloud2/app/scripts/function_scheduler.php > /proc/1/fd/1 2>&1"; } | crontab
+RUN crontab -l 2>/dev/null | { cat; echo "* * * * * sudo -u www-data /usr/local/bin/gc2-env php -f /var/www/geocloud2/app/scripts/function_event_dispatcher.php > /proc/1/fd/1 2>&1"; } | crontab
+RUN crontab -l 2>/dev/null | { cat; echo "* * * * * sudo -u www-data /usr/local/bin/gc2-env php -f /var/www/geocloud2/app/scripts/function_worker.php > /proc/1/fd/1 2>&1"; } | crontab
 # Parquet snapshots: export queued relations to S3 (see app/scripts/snapshot_worker.php).
 # flock -n guards against overlapping runs when one export takes longer than a minute.
-RUN crontab -l 2>/dev/null | { cat; echo "* * * * * sudo -u www-data flock -n /tmp/snapshot_worker.lock php -f /var/www/geocloud2/app/scripts/snapshot_worker.php > /proc/1/fd/1 2>&1"; } | crontab
+RUN crontab -l 2>/dev/null | { cat; echo "* * * * * sudo -u www-data /usr/local/bin/gc2-env flock -n /tmp/snapshot_worker.lock php -f /var/www/geocloud2/app/scripts/snapshot_worker.php > /proc/1/fd/1 2>&1"; } | crontab
 # Search index jobs: build queued search indexes beside the live one (see app/scripts/search_worker.php).
 # flock -n guards against overlapping runs when a build takes longer than a minute.
-RUN crontab -l 2>/dev/null | { cat; echo "* * * * * sudo -u www-data flock -n /tmp/search_worker.lock php -f /var/www/geocloud2/app/scripts/search_worker.php > /proc/1/fd/1 2>&1"; } | crontab
+RUN crontab -l 2>/dev/null | { cat; echo "* * * * * sudo -u www-data /usr/local/bin/gc2-env flock -n /tmp/search_worker.lock php -f /var/www/geocloud2/app/scripts/search_worker.php > /proc/1/fd/1 2>&1"; } | crontab
 # Materialized view refreshes: claim queued refresh jobs and spawn one view_refresh_run.php per job
 # (see app/scripts/view_refresh_worker.php). flock -o is required: without it the spawned run inherits
 # the lock and every later tick is turned away for as long as that refresh lasts.
-RUN crontab -l 2>/dev/null | { cat; echo "* * * * * sudo -u www-data flock -n -o /tmp/view_refresh_worker.lock php -f /var/www/geocloud2/app/scripts/view_refresh_worker.php > /proc/1/fd/1 2>&1"; } | crontab
+RUN crontab -l 2>/dev/null | { cat; echo "* * * * * sudo -u www-data /usr/local/bin/gc2-env flock -n -o /tmp/view_refresh_worker.lock php -f /var/www/geocloud2/app/scripts/view_refresh_worker.php > /proc/1/fd/1 2>&1"; } | crontab
 # Tile seeder: claim pending seed jobs and spawn one seed_run.php per job (see app/scripts/seed_worker.php).
 # flock -n guards against overlapping ticks when the previous tick has not returned yet.
 # -o (--close) closes the lock fd in the tick's child before it execs php, so the
 # detached seed run it spawns (which can live for hours) never inherits the lock;
 # without it every later tick would fail flock -n silently until the seed ends.
-RUN crontab -l 2>/dev/null | { cat; echo "* * * * * sudo -u www-data flock -n -o /tmp/seed_worker.lock php -f /var/www/geocloud2/app/scripts/seed_worker.php > /proc/1/fd/1 2>&1"; } | crontab
+RUN crontab -l 2>/dev/null | { cat; echo "* * * * * sudo -u www-data /usr/local/bin/gc2-env flock -n -o /tmp/seed_worker.lock php -f /var/www/geocloud2/app/scripts/seed_worker.php > /proc/1/fd/1 2>&1"; } | crontab
 
 # (Optional) finalize crontab
 RUN crontab -l 2>/dev/null | { cat; echo ""; } | crontab

@@ -9,12 +9,12 @@ namespace app\conf;
  *
  * Environment variables:
  *
- * POSTGIS_HOST=postgis
- * POSTGIS_DB=postgres
- * POSTGIS_USER=gc2
- * POSTGIS_PORT=5432
- * POSTGIS_PW=1234
- * POSTGIS_PGBOUNCER=false
+ * POSTGRES_HOST=postgis
+ * POSTGRES_DB=postgres
+ * POSTGRES_USER=gc2
+ * POSTGRES_PORT=5432
+ * POSTGRES_PASSWORD=1234
+ * POSTGRES_PGBOUNCER=false
  *
  * MapServer and QGIS Server can read layers through another connection than the rest of GC2:
  * a PgBouncer (MapServer connects once per layer per map request, so cheap
