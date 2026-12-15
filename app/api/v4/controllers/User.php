@@ -355,7 +355,6 @@ class User extends AbstractApi
             ]),
             'properties' => new Assert\Optional([
                 new Assert\Type('array'),
-                new Assert\NotBlank(),
             ]),
             'default_user' => new Assert\Optional([
                 new Assert\Type('boolean'),
