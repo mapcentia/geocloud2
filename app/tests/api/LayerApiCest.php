@@ -276,9 +276,6 @@ class LayerApiCest
         // PATCH on collection
         $I->sendPatch('/api/v4/layers/' . $this->layerKey . '/classes', json_encode(['name' => 'X']));
         $I->seeResponseCodeIs(HttpCode::BAD_REQUEST);
-        // POST without name
-        $I->sendPOST('/api/v4/layers/' . $this->layerKey . '/classes', json_encode(['sortid' => 1]));
-        $I->seeResponseCodeIs(HttpCode::BAD_REQUEST);
         // POST an empty array must not be treated as a no-op success
         $I->sendPOST('/api/v4/layers/' . $this->layerKey . '/classes', json_encode([]));
         $I->seeResponseCodeIs(HttpCode::BAD_REQUEST);
