@@ -35,6 +35,13 @@ class Layer extends Table
     /** Column settings in fieldconf that are text. */
     public const array FIELD_TEXTS = ['content', 'linkprefix', 'linksuffix', 'template'];
 
+    /**
+     * getAll() fetches the catalog facts of the schemas it lists in one go when it lists at
+     * least this many relations. Below it, the per-relation lookups are cheaper than reading
+     * whole schemas.
+     */
+    private const int PRELOAD_MIN_RELATIONS = 10;
+
     function __construct(public ?Connection $connection = null)
     {
         parent::__construct(table: "settings.geometry_columns_view", connection: $this->connection);
@@ -282,123 +289,31 @@ class Layer extends Table
             $res = $this->prepare($sql);
             $this->execute($res, $params);
 
-            // Check if Es is online
-            // =====================
-            $esOnline = false;
-            $split = explode(":", App::$param['esHost'] ?? '' ?: "http://127.0.0.1");
-            if (!empty($split[2])) {
-                $port = $split[2];
-            } else {
-                $port = "9200";
+            // The lookups below are per relation. For more than a handful of relations they
+            // are fetched once per schema instead.
+            $rows = $this->fetchAll($res, 'assoc');
+            $relations = [];
+            foreach ($rows as $row) {
+                $relations[$row['f_table_schema']][$row['f_table_name']] = true;
             }
-            $esUrl = $split[0] . ":" . $split[1] . ":" . $port;
-            $ch = curl_init($esUrl);
-            curl_setopt($ch, CURLOPT_HEADER, true);    // we want headers
-            curl_setopt($ch, CURLOPT_NOBODY, true);    // we don't need body
-            curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
-            curl_setopt($ch, CURLOPT_TIMEOUT_MS, 500);
-            curl_setopt($ch, CURLOPT_CONNECTTIMEOUT_MS, 500);
-            curl_exec($ch);
-            $httpcode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            curl_close($ch);
-            if ($httpcode == "200") {
-                $esOnline = true;
+            if (array_sum(array_map('count', $relations)) >= self::PRELOAD_MIN_RELATIONS) {
+                $this->preloadSchemas(array_keys($relations));
             }
+            try {
 
-            while ($row = $this->fetchRow($res)) {
-                // TODO Here check privileges and continue loop if user doesn't has access
-                //if (isset($_SESSION) && $_SESSION["subuser"]) {
-                //    $privileges = (array)json_decode($row["privileges"]);
-                //}
-
-                $arr = array();
-                $schema = $row['f_table_schema'];
-                $rel = $row['f_table_schema'] . "." . $row['f_table_name'];
-                $primeryKey = $this->getPrimeryKey($rel); // Is cached
-                $resVersioning = $this->doesColumnExist($rel, "gc2_version_gid");
-                $relType = $this->isTableOrView($rel)['data'];
-                $versioning = $resVersioning["exists"];
-                $extent = null;
-                if ($row['type'] != "RASTER" && $includeExtent) {
-                    $srsTmp = "3857";
-                    $sqls = "SELECT ST_Xmin(ST_Extent(public.ST_Transform(\"" . $row['f_geometry_column'] . "\",$srsTmp))) AS xmin,ST_Xmax(ST_Extent(public.ST_Transform(\"" . $row['f_geometry_column'] . "\",$srsTmp))) AS xmax, ST_Ymin(ST_Extent(public.ST_Transform(\"" . $row['f_geometry_column'] . "\",$srsTmp))) AS ymin,ST_Ymax(ST_Extent(public.ST_Transform(\"" . $row['f_geometry_column'] . "\",$srsTmp))) AS ymax  FROM {$row['f_table_schema']}.{$row['f_table_name']}";
-                    $resExtent = $this->prepare($sqls);
-                    $this->execute($resExtent);
-                    $extent = $this->fetchRow($resExtent);
-                }
-                $restrictions = [];
-                foreach ($row as $key => $value) {
-                    // Set empty strings to NULL
-                    $value = $value == "" ? null : $value;
-                    if ($key == "type" && $value == "GEOMETRY") {
-                        $def = isset($row['def']) ? json_decode($row['def'], true) : [];
-                        if (isset($def['geotype']) && $def['geotype'] != "Default") {
-                            $value = "MULTI" . $def['geotype'];
-                        }
+                // Check if Es is online. Only asked when the caller wants to know what is indexed:
+                // an unreachable host costs the whole timeout.
+                // =====================
+                $esOnline = false;
+                if ($es) {
+                    $split = explode(":", App::$param['esHost'] ?? '' ?: "http://127.0.0.1");
+                    if (!empty($split[2])) {
+                        $port = $split[2];
+                    } else {
+                        $port = "9200";
                     }
-                    if ($key == "fieldconf" && ($value)) {
-                        $obj = json_decode($value, true);
-                        if (is_array($obj)) {
-                            foreach ($obj as $k => $val) {
-                                $props = null;
-                                if (!empty($val["properties"])) {
-                                    $props = json_decode($val["properties"]);
-                                }
-                                // We check if JSON is written with single quotes
-                                if ($props == null && !empty($val["properties"])) {
-                                    $props = json_decode(str_replace("'", "\"", $val["properties"]));
-                                }
-                                // An entry need not carry "properties" at all.
-                                if (($val["properties"] ?? null) == "*") {
-                                    $restrictions[$k] = "*";
-                                } elseif (is_object($props) || is_array($props)) {
-                                    $restrictions[$k] = $props;
-                                }
-
-                            }
-                            $value = json_encode($obj);
-                        } else {
-                            $value = null;
-                        }
-                    }
-                    if ($parse) {
-                        if (
-                            ($key == "elasticsearch" ||
-                                $key == "fieldconf" ||
-                                $key == "def" ||
-                                $key == "class" ||
-                                $key == "classwizard" ||
-                                $key == "meta" ||
-                                $key == "tags" ||
-                                $key == "privileges"
-                            ) && ($value)
-                        ) {
-                            $value = json_decode($value);
-                        }
-                    }
-                    if ($key == "f_table_abstract") {
-                        $value = $this->getTableComment($row['f_table_schema'], $row['f_table_name']) ?? $row['f_table_abstract'];
-                    }
-                    $arr = $this->array_push_assoc($arr, $key, $value);
-
-                }
-                $arr = $this->array_push_assoc($arr, "pkey", $primeryKey['attname']);
-
-                $arr = $this->array_push_assoc($arr, "versioning", $versioning);
-
-                $arr = $this->array_push_assoc($arr, "rel_type", $relType);
-
-                if ($includeExtent) {
-                    $arr = $this->array_push_assoc($arr, "extent", $extent);
-                }
-                // Is indexed?
-                if ($es && $esOnline) {
-                    $type = $row['f_table_name'];
-                    if (mb_substr($type, 0, 1, 'utf-8') == "_") {
-                        $type = "a" . $type;
-                    }
-                    $url = $esUrl . "/{$this->postgisdb}_{$row['f_table_schema']}_$type/_mapping/";
-                    $ch = curl_init($url);
+                    $esUrl = $split[0] . ":" . $split[1] . ":" . $port;
+                    $ch = curl_init($esUrl);
                     curl_setopt($ch, CURLOPT_HEADER, true);    // we want headers
                     curl_setopt($ch, CURLOPT_NOBODY, true);    // we don't need body
                     curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
@@ -408,128 +323,239 @@ class Layer extends Table
                     $httpcode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
                     curl_close($ch);
                     if ($httpcode == "200") {
-                        $arr = $this->array_push_assoc($arr, "indexed_in_es", true);
-                        // Get mapping
-                        $url = "$esUrl/{$this->postgisdb}_{$row['f_table_schema']}_$type/_mapping/$type/";
-                        $ch = curl_init($url);
-                        curl_setopt($ch, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
-                        curl_setopt($ch, CURLOPT_CUSTOMREQUEST, "GET");
-                        curl_setopt($ch, CURLOPT_RETURNTRANSFER, TRUE);
-                        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 0.1);
-                        curl_setopt($ch, CURLOPT_TIMEOUT, 0.1);
-                        curl_setopt($ch, CURLOPT_HTTPHEADER, array(
-                            'Authorization: Basic ZWxhc3RpYzpjaGFuZ2VtZQ==',
-                        ));
-                        $output = curl_exec($ch);
-                        curl_close($ch);
+                        $esOnline = true;
+                    }
+                }
+
+                foreach ($rows as $row) {
+                    // TODO Here check privileges and continue loop if user doesn't has access
+                    //if (isset($_SESSION) && $_SESSION["subuser"]) {
+                    //    $privileges = (array)json_decode($row["privileges"]);
+                    //}
+
+                    $arr = array();
+                    $schema = $row['f_table_schema'];
+                    $rel = $row['f_table_schema'] . "." . $row['f_table_name'];
+                    $primeryKey = $this->getPrimeryKey($rel); // Is cached
+                    $resVersioning = $this->doesColumnExist($rel, "gc2_version_gid");
+                    $relType = $this->isTableOrView($rel)['data'];
+                    $versioning = $resVersioning["exists"];
+                    $extent = null;
+                    if ($row['type'] != "RASTER" && $includeExtent) {
+                        $srsTmp = "3857";
+                        $sqls = "SELECT ST_Xmin(ST_Extent(public.ST_Transform(\"" . $row['f_geometry_column'] . "\",$srsTmp))) AS xmin,ST_Xmax(ST_Extent(public.ST_Transform(\"" . $row['f_geometry_column'] . "\",$srsTmp))) AS xmax, ST_Ymin(ST_Extent(public.ST_Transform(\"" . $row['f_geometry_column'] . "\",$srsTmp))) AS ymin,ST_Ymax(ST_Extent(public.ST_Transform(\"" . $row['f_geometry_column'] . "\",$srsTmp))) AS ymax  FROM {$row['f_table_schema']}.{$row['f_table_name']}";
+                        $resExtent = $this->prepare($sqls);
+                        $this->execute($resExtent);
+                        $extent = $this->fetchRow($resExtent);
+                    }
+                    $restrictions = [];
+                    foreach ($row as $key => $value) {
+                        // Set empty strings to NULL
+                        $value = $value == "" ? null : $value;
+                        if ($key == "type" && $value == "GEOMETRY") {
+                            $def = isset($row['def']) ? json_decode($row['def'], true) : [];
+                            if (isset($def['geotype']) && $def['geotype'] != "Default") {
+                                $value = "MULTI" . $def['geotype'];
+                            }
+                        }
+                        if ($key == "fieldconf" && ($value)) {
+                            $obj = json_decode($value, true);
+                            if (is_array($obj)) {
+                                foreach ($obj as $k => $val) {
+                                    $props = null;
+                                    if (!empty($val["properties"])) {
+                                        $props = json_decode($val["properties"]);
+                                    }
+                                    // We check if JSON is written with single quotes
+                                    if ($props == null && !empty($val["properties"])) {
+                                        $props = json_decode(str_replace("'", "\"", $val["properties"]));
+                                    }
+                                    // An entry need not carry "properties" at all.
+                                    if (($val["properties"] ?? null) == "*") {
+                                        $restrictions[$k] = "*";
+                                    } elseif (is_object($props) || is_array($props)) {
+                                        $restrictions[$k] = $props;
+                                    }
+
+                                }
+                                $value = json_encode($obj);
+                            } else {
+                                $value = null;
+                            }
+                        }
                         if ($parse) {
-                            $output = json_decode($output, true);
+                            if (
+                                ($key == "elasticsearch" ||
+                                    $key == "fieldconf" ||
+                                    $key == "def" ||
+                                    $key == "class" ||
+                                    $key == "classwizard" ||
+                                    $key == "meta" ||
+                                    $key == "tags" ||
+                                    $key == "privileges"
+                                ) && ($value)
+                            ) {
+                                $value = json_decode($value);
+                            }
                         }
-                        $arr = $this->array_push_assoc($arr, "es_mapping", $output);
+                        if ($key == "f_table_abstract") {
+                            $value = $this->getTableComment($row['f_table_schema'], $row['f_table_name']) ?? $row['f_table_abstract'];
+                        }
+                        $arr = $this->array_push_assoc($arr, $key, $value);
 
-                        // Set type name
+                    }
+                    $arr = $this->array_push_assoc($arr, "pkey", $primeryKey['attname']);
+
+                    $arr = $this->array_push_assoc($arr, "versioning", $versioning);
+
+                    $arr = $this->array_push_assoc($arr, "rel_type", $relType);
+
+                    if ($includeExtent) {
+                        $arr = $this->array_push_assoc($arr, "extent", $extent);
+                    }
+                    // Is indexed?
+                    if ($es && $esOnline) {
+                        $type = $row['f_table_name'];
                         if (mb_substr($type, 0, 1, 'utf-8') == "_") {
-                            $typeName = "a" . $type;
+                            $type = "a" . $type;
+                        }
+                        $url = $esUrl . "/{$this->postgisdb}_{$row['f_table_schema']}_$type/_mapping/";
+                        $ch = curl_init($url);
+                        curl_setopt($ch, CURLOPT_HEADER, true);    // we want headers
+                        curl_setopt($ch, CURLOPT_NOBODY, true);    // we don't need body
+                        curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
+                        curl_setopt($ch, CURLOPT_TIMEOUT_MS, 500);
+                        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT_MS, 500);
+                        curl_exec($ch);
+                        $httpcode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                        curl_close($ch);
+                        if ($httpcode == "200") {
+                            $arr = $this->array_push_assoc($arr, "indexed_in_es", true);
+                            // Get mapping
+                            $url = "$esUrl/{$this->postgisdb}_{$row['f_table_schema']}_$type/_mapping/$type/";
+                            $ch = curl_init($url);
+                            curl_setopt($ch, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
+                            curl_setopt($ch, CURLOPT_CUSTOMREQUEST, "GET");
+                            curl_setopt($ch, CURLOPT_RETURNTRANSFER, TRUE);
+                            curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 0.1);
+                            curl_setopt($ch, CURLOPT_TIMEOUT, 0.1);
+                            curl_setopt($ch, CURLOPT_HTTPHEADER, array(
+                                'Authorization: Basic ZWxhc3RpYzpjaGFuZ2VtZQ==',
+                            ));
+                            $output = curl_exec($ch);
+                            curl_close($ch);
+                            if ($parse) {
+                                $output = json_decode($output, true);
+                            }
+                            $arr = $this->array_push_assoc($arr, "es_mapping", $output);
+
+                            // Set type name
+                            if (mb_substr($type, 0, 1, 'utf-8') == "_") {
+                                $typeName = "a" . $type;
+                            } else {
+                                $typeName = $type;
+                            }
+                            $arr = $this->array_push_assoc($arr, "es_type_name", $typeName);
+
+
                         } else {
-                            $typeName = $type;
+                            $arr = $this->array_push_assoc($arr, "indexed_in_es", false);
                         }
-                        $arr = $this->array_push_assoc($arr, "es_type_name", $typeName);
-
-
                     } else {
-                        $arr = $this->array_push_assoc($arr, "indexed_in_es", false);
+                        $arr = $this->array_push_assoc($arr, "indexed_in_es", null);
                     }
-                } else {
-                    $arr = $this->array_push_assoc($arr, "indexed_in_es", null);
-                }
 
-                // Restrictions
-                // Cached
-                if (is_object($arr["fieldconf"])) {
-                    $fieldConf = json_decode(json_encode($arr["fieldconf"]), true);
-                } elseif (!empty($arr["fieldconf"])) {
-                    $fieldConf = json_decode($arr["fieldconf"], true);
-                } else {
-                    $fieldConf = [];
-                }
-                $fields = $this->getMetaData($rel, false, $restriction, $restrictions, null, true, $lookupForeignTables);
-
-                foreach ($fields as $key => $field) {
-                    $conf = $fieldConf[$key] ?? [];
-                    // If column comment is empty, we output from field conf
-                    if (empty($field['comment'])) {
-                        $fields[$key]['comment'] = $conf['desc'] ?? null;
-                    }
-                    $fields[$key]['alias'] = $conf['alias'] ?? null;
-                    $fields[$key]['queryable'] = (bool)($conf['querable'] ?? false);
-                    $fields[$key]['sort_id'] = $conf['sort_id'] ?? null;
-                    $fields[$key]['desc'] = $conf['desc'] ?? null;
-                    $fields[$key]['properties'] = self::decodeFieldProperties($conf['properties'] ?? null);
-                    // The rest of the column settings (the old GUI's structure editor)
-                    foreach (self::FIELD_FLAGS as $flag) {
-                        $fields[$key][$flag] = !empty($conf[$flag]);
-                    }
-                    foreach (self::FIELD_TEXTS as $text) {
-                        $fields[$key][$text] = isset($conf[$text]) && $conf[$text] !== '' ? (string)$conf[$text] : null;
-                    }
-                    // restriction ??
-                }
-
-                // Sort fields
-                uksort($fields, function ($a, $b) use ($fieldConf) {
-                    if (isset($fieldConf[$a]) && isset($fieldConf[$b])) {
-                        // An entry can exist without sort_id; (int)null is 0 either way.
-                        $sortIdA = (int)($fieldConf[$a]['sort_id'] ?? 0);
-                        $sortIdB = (int)($fieldConf[$b]['sort_id'] ?? 0);
-                        return $sortIdA - $sortIdB;
-                    }
-                    return 0;
-                });
-                // Filter out ignored fields. A caller that manages the settings asks to keep them:
-                // a column that is left out here could never have its "ignore" switched off again.
-                if (!$includeIgnored) {
-                    $fields = array_filter($fields, function ($item, $key) use (&$fieldConf) {
-                        if (empty($fieldConf[$key]['ignore'])) {
-                            return true;
-                        }
-                        return false;
-                    }, ARRAY_FILTER_USE_BOTH);
-                }
-                $arr = $this->array_push_assoc($arr, "fields", $fields);
-
-                // References
-                if (!empty($row["meta"]) &&
-                    json_decode($row["meta"]) &&
-                    isset(json_decode($row["meta"], true)["referenced_by"]) &&
-                    json_decode($row["meta"], true)["referenced_by"]
-                ) {
-                    $refBy = json_decode(json_decode($row["meta"], true)["referenced_by"], true);
-                    $arr = $this->array_push_assoc($arr, "children", $refBy);
-                } else {
+                    // Restrictions
                     // Cached
-                    $arr = $this->array_push_assoc($arr, "children", !empty($this->getChildTables($row["f_table_schema"], $row["f_table_name"])["data"]) ? $this->getChildTables($row["f_table_schema"], $row["f_table_name"])["data"] : null);
-                }
+                    if (is_object($arr["fieldconf"])) {
+                        $fieldConf = json_decode(json_encode($arr["fieldconf"]), true);
+                    } elseif (!empty($arr["fieldconf"])) {
+                        $fieldConf = json_decode($arr["fieldconf"], true);
+                    } else {
+                        $fieldConf = [];
+                    }
+                    $fields = $this->getMetaData($rel, false, $restriction, $restrictions, null, true, $lookupForeignTables);
 
-                // If session is sub-user, we always check privileges
-                $subUser = $_SESSION["subuser"] ?? !($jwt['superUser'] ?? true);
-                $userName = $_SESSION["screen_name"] ?? $jwt['uid'] ?? null;
-                $userGroup = $_SESSION["usergroup"] ?? $jwt['userGroup'] ?? null;
+                    foreach ($fields as $key => $field) {
+                        $conf = $fieldConf[$key] ?? [];
+                        // If column comment is empty, we output from field conf
+                        if (empty($field['comment'])) {
+                            $fields[$key]['comment'] = $conf['desc'] ?? null;
+                        }
+                        $fields[$key]['alias'] = $conf['alias'] ?? null;
+                        $fields[$key]['queryable'] = (bool)($conf['querable'] ?? false);
+                        $fields[$key]['sort_id'] = $conf['sort_id'] ?? null;
+                        $fields[$key]['desc'] = $conf['desc'] ?? null;
+                        $fields[$key]['properties'] = self::decodeFieldProperties($conf['properties'] ?? null);
+                        // The rest of the column settings (the old GUI's structure editor)
+                        foreach (self::FIELD_FLAGS as $flag) {
+                            $fields[$key][$flag] = !empty($conf[$flag]);
+                        }
+                        foreach (self::FIELD_TEXTS as $text) {
+                            $fields[$key][$text] = isset($conf[$text]) && $conf[$text] !== '' ? (string)$conf[$text] : null;
+                        }
+                        // restriction ??
+                    }
 
-                if ($subUser) {
-                    $privileges = (array)json_decode($row["privileges"]);
-                    $authorization = new Authorization(connection: $this->connection);
-                    $privilege = $authorization->extractHighestPrivilege($privileges, $userName, $userGroup);
-                    $isOwner = $authorization->isOwner($userName, $userGroup, $schema ?? $this->postgisschema);
-                    $hasNone = $privilege === "none";
-                    if (!$hasNone || $isOwner) {
-                        $response['data'][] = $arr;
-                        // Always add layers with Write and None.
-                    } elseif ($row["authentication"] == "None" || $row["authentication"] == "Write") {
+                    // Sort fields
+                    uksort($fields, function ($a, $b) use ($fieldConf) {
+                        if (isset($fieldConf[$a]) && isset($fieldConf[$b])) {
+                            // An entry can exist without sort_id; (int)null is 0 either way.
+                            $sortIdA = (int)($fieldConf[$a]['sort_id'] ?? 0);
+                            $sortIdB = (int)($fieldConf[$b]['sort_id'] ?? 0);
+                            return $sortIdA - $sortIdB;
+                        }
+                        return 0;
+                    });
+                    // Filter out ignored fields. A caller that manages the settings asks to keep them:
+                    // a column that is left out here could never have its "ignore" switched off again.
+                    if (!$includeIgnored) {
+                        $fields = array_filter($fields, function ($item, $key) use (&$fieldConf) {
+                            if (empty($fieldConf[$key]['ignore'])) {
+                                return true;
+                            }
+                            return false;
+                        }, ARRAY_FILTER_USE_BOTH);
+                    }
+                    $arr = $this->array_push_assoc($arr, "fields", $fields);
+
+                    // References
+                    if (!empty($row["meta"]) &&
+                        json_decode($row["meta"]) &&
+                        isset(json_decode($row["meta"], true)["referenced_by"]) &&
+                        json_decode($row["meta"], true)["referenced_by"]
+                    ) {
+                        $refBy = json_decode(json_decode($row["meta"], true)["referenced_by"], true);
+                        $arr = $this->array_push_assoc($arr, "children", $refBy);
+                    } else {
+                        // Cached
+                        $children = $this->getChildTables($row["f_table_schema"], $row["f_table_name"])["data"] ?? null;
+                        $arr = $this->array_push_assoc($arr, "children", !empty($children) ? $children : null);
+                    }
+
+                    // If session is sub-user, we always check privileges
+                    $subUser = $_SESSION["subuser"] ?? !($jwt['superUser'] ?? true);
+                    $userName = $_SESSION["screen_name"] ?? $jwt['uid'] ?? null;
+                    $userGroup = $_SESSION["usergroup"] ?? $jwt['userGroup'] ?? null;
+
+                    if ($subUser) {
+                        $privileges = (array)json_decode($row["privileges"]);
+                        $authorization = new Authorization(connection: $this->connection);
+                        $privilege = $authorization->extractHighestPrivilege($privileges, $userName, $userGroup);
+                        $isOwner = $authorization->isOwner($userName, $userGroup, $schema ?? $this->postgisschema);
+                        $hasNone = $privilege === "none";
+                        if (!$hasNone || $isOwner) {
+                            $response['data'][] = $arr;
+                            // Always add layers with Write and None.
+                        } elseif ($row["authentication"] == "None" || $row["authentication"] == "Write") {
+                            $response['data'][] = $arr;
+                        }
+                    } else {
                         $response['data'][] = $arr;
                     }
-                } else {
-                    $response['data'][] = $arr;
                 }
+            } finally {
+                $this->clearPreloaded();
             }
             $response['data'] = $response['data'] ?? array();
 
