@@ -502,7 +502,7 @@ class Mapfile extends Model
 
         // LEGEND
         $s .= "#\n# Start of legend\n#\n\n";
-        $s .= "LEGEND\nSTATUS off\nIMAGECOLOR 255 255 255\nKEYSIZE 18 12\n";
+        $s .= "LEGEND\nSTATUS off\nIMAGECOLOR 255 255 255\nKEYSIZE 18 18\n";
         $s .= "LABEL\nWRAP \"#\"\nTYPE truetype\nFONT \"arialnormal\"\nSIZE 8\nCOLOR 0 0 0\nEND\nEND\n\n";
 
         // SCALEBAR
