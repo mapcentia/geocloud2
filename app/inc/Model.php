@@ -43,6 +43,16 @@ class Model
     public ?string $postgisschema;
     public ?string $theGeometry;
 
+    /**
+     * Catalog facts fetched for whole schemas by preloadSchemas(), by kind and "schema.table".
+     * The per-relation lookups below answer from here before they go to the cache or the
+     * database. Held on the instance, so nothing outlives the request that asked for it.
+     */
+    private array $preloaded = [];
+
+    /** The relation kinds a preload covers: table, partitioned table, view, materialized view, foreign table. */
+    private const array PRELOAD_RELKINDS = ['r' => 'TABLE', 'p' => 'TABLE', 'v' => 'VIEW', 'm' => 'MATERIALIZED VIEW', 'f' => 'FOREIGN TABLE'];
+
     function __construct(public ?Connection $connection = null)
     {
         if ($this->connection == null) {
@@ -208,6 +218,9 @@ class Model
         $cacheId = $this->connection->database . "_" . $cacheRel . "_" . $cacheType;
         if (!empty(App::$param["defaultPrimaryKey"])) {
             return ["attname" => App::$param["defaultPrimaryKey"]];
+        }
+        if (isset($this->preloaded['prikey'][$table])) {
+            return $this->preloaded['prikey'][$table];
         }
         $CachedString = Cache::getItem($cacheId);
         if ($CachedString != null && $CachedString->isHit()) {
@@ -575,72 +588,15 @@ class Model
             }
             $foreignConstrains = $this->getForeignConstrains($_schema, $_table)["data"];
             $checkConstrains = $this->getConstrains($_schema, $_table, 'c')["data"];
-            $sql = "SELECT
-                        attname                          AS column_name,
-                        attnum                           AS ordinal_position,
-                        atttypid :: REGTYPE              AS udt_name,
-                        typname,
-                        attnotnull                       AS not_null,
-                        format_type(atttypid, atttypmod) AS full_type,
-                        pg_get_expr(d.adbin, d.adrelid)  AS default_value,
-                    
-                        a.attidentity                    AS attidentity,
-                        CASE a.attidentity
-                            WHEN 'a' THEN true
-                            WHEN 'd' THEN true
-                            ELSE false
-                            END                              AS is_identity,
-                        CASE a.attidentity
-                            WHEN 'a' THEN 'always'
-                            WHEN 'd' THEN 'by default'
-                            ELSE NULL
-                            END                              AS identity_generation,
-                    
-                        CASE
-                            when atttypid in (1043) then
-                                atttypmod-4
-                            ELSE null       end       AS character_maximum_length
-                            ,
-                        CASE atttypid
-                            WHEN 21 /*int2*/ THEN 16
-                            WHEN 23 /*int4*/ THEN 32
-                            WHEN 20 /*int8*/ THEN 64
-                            WHEN 1700 /*numeric*/ THEN
-                                CASE WHEN atttypmod = -1
-                                         THEN null
-                                     ELSE ((atttypmod - 4) >> 16) & 65535     -- calculate the precision
-                                    END
-                            WHEN 700 /*float4*/ THEN 24 /*FLT_MANT_DIG*/
-                            WHEN 701 /*float8*/ THEN 53 /*DBL_MANT_DIG*/
-                            ELSE null
-                            END   AS numeric_precision,
-                        CASE
-                            WHEN atttypid IN (21, 23, 20) THEN 0
-                            WHEN atttypid IN (1700) THEN
-                                CASE
-                                    WHEN atttypmod = -1 THEN null
-                                    ELSE (atttypmod - 4) & 65535            -- calculate the scale
-                                    END
-                            ELSE null
-                            END AS numeric_scale
-                            ,
-                        case
-                            when attlen <> -1 then attlen
-                            when atttypid in (1043, 25) then information_schema._pg_char_octet_length(information_schema._pg_truetypid(a.*, t.*), information_schema._pg_truetypmod(a.*, t.*))
-                            end as max_bytes
-                    
-                    FROM pg_attribute a
-                             join pg_type t on atttypid = t.oid
-                             left join pg_catalog.pg_attrdef d ON (a.attrelid, a.attnum) = (d.adrelid, d.adnum)
-                    
-                    WHERE attrelid = :table :: REGCLASS
-                      AND attnum > 0
-                      AND NOT attisdropped";
-            $res = $this->prepare($sql);
-            if ($temp) {
-                $this->execute($res, array("table" => "\"" . $table . "\""));
-            } else {
-                $this->execute($res, array("table" => "\"" . $_schema . "\".\"" . $_table . "\""));
+            $rows = !$temp ? ($this->preloaded['attributes']["$_schema.$_table"] ?? null) : null;
+            if ($rows === null) {
+                $res = $this->prepare(self::attributesSql("attrelid = :table :: REGCLASS"));
+                if ($temp) {
+                    $this->execute($res, array("table" => "\"" . $table . "\""));
+                } else {
+                    $this->execute($res, array("table" => "\"" . $_schema . "\".\"" . $_table . "\""));
+                }
+                $rows = $this->fetchAll($res, 'assoc');
             }
             $index = $this->getIndexes($_schema, $_table);
             $comments = !$temp ? $this->getColumnComments($_schema, $_table) : [];
@@ -650,7 +606,9 @@ class Model
             }
 
 
-            while ($row = $this->fetchRow($res)) {
+            // Asked once for the relation, not once per column
+            $isTable = !$temp && $rows && $this->isTableOrView($_schema . '.' . $_table)['data'] == "TABLE";
+            foreach ($rows as $row) {
                 $column = $row["column_name"];
                 $foreignValues = [];
                 $checkValues = [];
@@ -738,7 +696,7 @@ class Model
 
                 // The following is only set on tables
                 if (!$temp) {
-                    if ($this->isTableOrView($_schema . '.' . $_table)['data'] == "TABLE") {
+                    if ($isTable) {
                         $enablePseudoNotNull = App::$param['enablePseudoNotNull'] ?? false;
                         $tmpArr["is_unique"] = !empty($index["is_unique"][$row["column_name"]]);
                         $tmpArr["is_primary"] = !empty($index["is_primary"][$row["column_name"]]);
@@ -767,6 +725,75 @@ class Model
             Cache::save($CachedString);
             return $arr;
         }
+    }
+
+    /**
+     * The columns of the relations $filter selects, as getMetaData() reads them. $join and
+     * $extra let a caller that reads a whole schema join the relation in and name it per row.
+     */
+    private static function attributesSql(string $filter, string $join = '', string $extra = ''): string
+    {
+        return "SELECT
+                        attname                          AS column_name,
+                        attnum                           AS ordinal_position,
+                        atttypid :: REGTYPE              AS udt_name,
+                        typname,
+                        attnotnull                       AS not_null,
+                        format_type(atttypid, atttypmod) AS full_type,
+                        pg_get_expr(d.adbin, d.adrelid)  AS default_value,
+                    
+                        a.attidentity                    AS attidentity,
+                        CASE a.attidentity
+                            WHEN 'a' THEN true
+                            WHEN 'd' THEN true
+                            ELSE false
+                            END                              AS is_identity,
+                        CASE a.attidentity
+                            WHEN 'a' THEN 'always'
+                            WHEN 'd' THEN 'by default'
+                            ELSE NULL
+                            END                              AS identity_generation,
+                    
+                        CASE
+                            when atttypid in (1043) then
+                                atttypmod-4
+                            ELSE null       end       AS character_maximum_length
+                            ,
+                        CASE atttypid
+                            WHEN 21 /*int2*/ THEN 16
+                            WHEN 23 /*int4*/ THEN 32
+                            WHEN 20 /*int8*/ THEN 64
+                            WHEN 1700 /*numeric*/ THEN
+                                CASE WHEN atttypmod = -1
+                                         THEN null
+                                     ELSE ((atttypmod - 4) >> 16) & 65535     -- calculate the precision
+                                    END
+                            WHEN 700 /*float4*/ THEN 24 /*FLT_MANT_DIG*/
+                            WHEN 701 /*float8*/ THEN 53 /*DBL_MANT_DIG*/
+                            ELSE null
+                            END   AS numeric_precision,
+                        CASE
+                            WHEN atttypid IN (21, 23, 20) THEN 0
+                            WHEN atttypid IN (1700) THEN
+                                CASE
+                                    WHEN atttypmod = -1 THEN null
+                                    ELSE (atttypmod - 4) & 65535            -- calculate the scale
+                                    END
+                            ELSE null
+                            END AS numeric_scale
+                            ,
+                        case
+                            when attlen <> -1 then attlen
+                            when atttypid in (1043, 25) then information_schema._pg_char_octet_length(information_schema._pg_truetypid(a.*, t.*), information_schema._pg_truetypmod(a.*, t.*))
+                            end as max_bytes
+                        $extra
+                    FROM pg_attribute a
+                             join pg_type t on atttypid = t.oid
+                             left join pg_catalog.pg_attrdef d ON (a.attrelid, a.attnum) = (d.adrelid, d.adnum)
+                             $join
+                    WHERE $filter
+                      AND attnum > 0
+                      AND NOT attisdropped";
     }
 
     /**
@@ -928,21 +955,23 @@ class Model
      */
     function getGeometryColumns(string $table, string $field): mixed
     {
+        $_schema = sizeof(explode(".", $table)) > 1 ? explode(".", $table)[0] : "";
+        $_table = sizeof(explode(".", $table)) > 1 ? explode(".", $table)[1] : $table;
+        if (!$_schema) {
+            $_schema = $this->postgisschema ?: "";
+        } else {
+            $_schema = str_replace(".", "", $_schema);
+        }
+        // Preloaded settings rows answer at once; the cache would cost two round trips to save nothing.
+        $preloaded = isset($this->preloaded['columns']["$_schema.$_table"]);
         $cacheType = "geometryColumns";
         $cacheRel = md5($table . '_' . $field);
         $cacheId = $this->connection->database . "_" . $cacheRel . "_" . $cacheType;
-        $CachedString = Cache::getItem($cacheId);
+        $CachedString = $preloaded ? null : Cache::getItem($cacheId);
         if ($CachedString != null && $CachedString->isHit()) {
             return $CachedString->get();
         } else {
             $response = [];
-            $_schema = sizeof(explode(".", $table)) > 1 ? explode(".", $table)[0] : "";
-            $_table = sizeof(explode(".", $table)) > 1 ? explode(".", $table)[1] : $table;
-            if (!$_schema) {
-                $_schema = $this->postgisschema ?: "";
-            } else {
-                $_schema = str_replace(".", "", $_schema);
-            }
             $row = $this->getColumns($_schema, $_table)[0] ?? null;
             if (!$row) {
                 return null;
@@ -993,8 +1022,10 @@ class Model
             if ($field == '*') {
                 $response = $row;
             }
-            $CachedString->set($response)->expiresAfter(Globals::$cacheTtl);
-            Cache::save($CachedString);
+            if ($CachedString != null) {
+                $CachedString->set($response)->expiresAfter(Globals::$cacheTtl);
+                Cache::save($CachedString);
+            }
             return $response;
         }
     }
@@ -1093,6 +1124,9 @@ class Model
      */
     public function isTableOrView(string $table): array
     {
+        if (isset($this->preloaded['isTableOrView'][$table])) {
+            return $this->preloaded['isTableOrView'][$table];
+        }
         $cacheType = "isTableOrView";
         $cacheRel = md5($table);
         $cacheId = $this->connection->database . "_" . $cacheRel . "_" . $cacheType;
@@ -1190,6 +1224,10 @@ class Model
      */
     public function doesColumnExist(string $table, string $column): array
     {
+        if (isset($this->preloaded['attributes'][$table])) {
+            $names = array_column($this->preloaded['attributes'][$table], 'column_name');
+            return ['success' => true, 'exists' => in_array($column, $names, true)];
+        }
         $cacheType = "columnExist";
         $cacheRel = md5($table);
         $cacheId = $this->connection->database . "_" . $cacheRel . "_" . $column . "_" . $cacheType;
@@ -1221,6 +1259,9 @@ class Model
      */
     public function getForeignConstrains(string|null $schema, string $table): array
     {
+        if (isset($this->preloaded['foreignConstrain']["$schema.$table"])) {
+            return $this->preloaded['foreignConstrain']["$schema.$table"];
+        }
         $cacheType = "foreignConstrain";
         $cacheRel = md5($schema . "." . $table);
         $cacheId = $this->connection->database . "_" . $cacheRel . "_" . $cacheType;
@@ -1228,36 +1269,10 @@ class Model
         if ($CachedString != null && $CachedString->isHit()) {
             return $CachedString->get();
         } else {
-
             $response = [];
-            $sql = "SELECT att2.attname    AS child_column,
-                       cl.relname      AS parent_table,
-                       ns.nspname    AS parent_schema,
-                       att.attname     AS parent_column,
-                       conname
-                FROM (SELECT unnest(con1.conkey)  AS parent,
-                             unnest(con1.confkey) AS child,
-                             con1.confrelid,
-                             con1.conrelid,
-                             con1.conname,
-                             ns.nspname
-                      FROM pg_class cl
-                               JOIN pg_namespace ns ON cl.relnamespace = ns.oid
-                               JOIN pg_constraint con1 ON con1.conrelid = cl.oid
-                      WHERE cl.relname = :table
-                        AND ns.nspname = :schema
-                        AND con1.contype = 'f') con
-                         JOIN pg_attribute att ON
-                    att.attrelid = con.confrelid AND att.attnum = con.child
-                         JOIN pg_class cl ON
-                    cl.oid = con.confrelid
-                         JOIN pg_attribute att2 ON
-                    att2.attrelid = con.conrelid AND att2.attnum = con.parent
-                        JOIN  pg_namespace ns on cl.relnamespace = ns.oid";
-
-            $res = $this->prepare($sql);
+            $res = $this->prepare(self::foreignConstrainsSql("cl.relname = :table AND ns.nspname = :schema"));
             $this->execute($res, ["table" => $table, "schema" => $schema]);
-            $rows = $this->fetchAll($res, 'assoc');
+            $rows = array_map([self::class, 'stripRelation'], $this->fetchAll($res, 'assoc'));
             $response['success'] = true;
             $response['data'] = $rows;
             $CachedString->set($response)->expiresAfter(Globals::$cacheTtl);
@@ -1267,9 +1282,54 @@ class Model
     }
 
     /**
+     * The foreign keys of the relations $filter selects (a condition on cl and ns), one row
+     * per column pair. _schema and _table name the relation that holds the constraint, so
+     * the rows of a whole schema can be told apart; stripRelation() takes them off again.
+     */
+    private static function foreignConstrainsSql(string $filter): string
+    {
+        return "SELECT att2.attname    AS child_column,
+                       cl.relname      AS parent_table,
+                       ns.nspname    AS parent_schema,
+                       att.attname     AS parent_column,
+                       conname,
+                       con._schema,
+                       con._table
+                FROM (SELECT unnest(con1.conkey)  AS parent,
+                             unnest(con1.confkey) AS child,
+                             con1.confrelid,
+                             con1.conrelid,
+                             con1.conname,
+                             ns.nspname AS _schema,
+                             cl.relname AS _table
+                      FROM pg_class cl
+                               JOIN pg_namespace ns ON cl.relnamespace = ns.oid
+                               JOIN pg_constraint con1 ON con1.conrelid = cl.oid
+                      WHERE $filter
+                        AND con1.contype = 'f') con
+                         JOIN pg_attribute att ON
+                    att.attrelid = con.confrelid AND att.attnum = con.child
+                         JOIN pg_class cl ON
+                    cl.oid = con.confrelid
+                         JOIN pg_attribute att2 ON
+                    att2.attrelid = con.conrelid AND att2.attnum = con.parent
+                        JOIN  pg_namespace ns on cl.relnamespace = ns.oid";
+    }
+
+    /** A catalog row without the _schema/_table columns that say which relation it belongs to. */
+    private static function stripRelation(array $row): array
+    {
+        unset($row['_schema'], $row['_table']);
+        return $row;
+    }
+
+    /**
      */
     public function getConstrains(string|null $schema, string $table, ?string $type = null): array
     {
+        if ($type !== null && isset($this->preloaded['checkConstrain'][$type]["$schema.$table"])) {
+            return $this->preloaded['checkConstrain'][$type]["$schema.$table"];
+        }
         $cacheType = "checkConstrain";
         $cacheRel = md5($schema . "." . $table);
         $cacheId = $this->connection->database . "_" . $cacheRel . "_" . $type . "_" . $cacheType;
@@ -1284,23 +1344,7 @@ class Model
             return $CachedString->get();
         } else {
             $response = [];
-            $sql = "SELECT relname, nspname as schema, attname as column_name, conname, con
-                FROM (SELECT unnest(con1.conkey) AS key,
-                             con1.confrelid,
-                             con1.conrelid,
-                             con1.conname,
-                             ns.nspname,
-                             cl.relname,
-                             pg_get_constraintdef(con1.oid, true) as con
-                      FROM pg_class cl
-                               JOIN pg_namespace ns ON cl.relnamespace = ns.oid
-                               JOIN pg_constraint con1 ON con1.conrelid = cl.oid
-                      WHERE cl.relname = :table
-                        AND ns.nspname = :schema 
-                        $where) con
-                         JOIN pg_attribute att ON
-                    att.attrelid = con.conrelid AND att.attnum = con.key";
-
+            $sql = self::constrainsSql("cl.relname = :table AND ns.nspname = :schema $where");
             $res = $this->prepare($sql);
             $this->execute($res, $params);
             $rows = $this->fetchAll($res, 'assoc');
@@ -1314,6 +1358,25 @@ class Model
         }
     }
 
+    /** The constraints of the relations $filter selects (a condition on cl, ns and con1), one row per column. */
+    private static function constrainsSql(string $filter): string
+    {
+        return "SELECT relname, nspname as schema, attname as column_name, conname, con
+                FROM (SELECT unnest(con1.conkey) AS key,
+                             con1.confrelid,
+                             con1.conrelid,
+                             con1.conname,
+                             ns.nspname,
+                             cl.relname,
+                             pg_get_constraintdef(con1.oid, true) as con
+                      FROM pg_class cl
+                               JOIN pg_namespace ns ON cl.relnamespace = ns.oid
+                               JOIN pg_constraint con1 ON con1.conrelid = cl.oid
+                      WHERE $filter) con
+                         JOIN pg_attribute att ON
+                    att.attrelid = con.conrelid AND att.attnum = con.key";
+    }
+
     /**
      * @param string $schema
      * @param string $table
@@ -1321,6 +1384,9 @@ class Model
      */
     public function getChildTables(string $schema, string $table): array
     {
+        if (isset($this->preloaded['childTables']["$schema.$table"])) {
+            return $this->preloaded['childTables']["$schema.$table"];
+        }
         $cacheType = "childTables";
         $cacheRel = md5($schema . "." . $table);
         $cacheId = $this->connection->database . "_" . $cacheRel . "_" . $cacheType;
@@ -1329,7 +1395,24 @@ class Model
             return $CachedString->get();
         } else {
             $response = [];
-            $sql = "
+            $sql = self::childTablesSql("sch.nspname = :schema AND tbl.relname = :table");
+            $res = $this->prepare($sql);
+            $this->execute($res, ["table" => $table, "schema" => $schema]);
+
+            while ($row = $this->fetchRow($res)) {
+                $response['data'][] = self::childTableEntry($row);
+            }
+            $response['success'] = true;
+            $CachedString->set($response)->expiresAfter(Globals::$cacheTtl);
+            Cache::save($CachedString);
+            return $response;
+        }
+    }
+
+    /** The foreign keys held by the relations $filter selects (a condition on sch and tbl). */
+    private static function childTablesSql(string $filter): string
+    {
+        return "
                     SELECT con.oid AS constraint_oid,
                            con.conname AS constraint_name,
                            sch.nspname AS schema_name,
@@ -1344,25 +1427,17 @@ class Model
                     JOIN pg_class ftbl ON ftbl.oid = con.confrelid
                     JOIN pg_attribute fcol ON fcol.attrelid = ftbl.oid AND fcol.attnum = ANY(con.confkey)
                     WHERE con.contype = 'f'
-                      AND sch.nspname = :schema
-                      AND tbl.relname = :table;
+                      AND $filter
                    ";
+    }
 
-            $res = $this->prepare($sql);
-            $this->execute($res, ["table" => $table, "schema" => $schema]);
-
-            while ($row = $this->fetchRow($res)) {
-                $response['data'][] = [
-                    "rel" => $row["schema_name"] . "." . $row["foreign_table_name"],
-                    "parent_column" => $row["column_name"],
-                    "child_column" => $row["foreign_column_name"],
-                ];
-            }
-            $response['success'] = true;
-            $CachedString->set($response)->expiresAfter(Globals::$cacheTtl);
-            Cache::save($CachedString);
-            return $response;
-        }
+    private static function childTableEntry(array $row): array
+    {
+        return [
+            "rel" => $row["schema_name"] . "." . $row["foreign_table_name"],
+            "parent_column" => $row["column_name"],
+            "child_column" => $row["foreign_column_name"],
+        ];
     }
 
     /**
@@ -1373,6 +1448,9 @@ class Model
      */
     public function getColumns(string $schema, string $table): array
     {
+        if (isset($this->preloaded['columns']["$schema.$table"])) {
+            return $this->preloaded['columns']["$schema.$table"];
+        }
         $cacheType = "columns";
         $cacheRel = md5($schema . "." . $table);
         $cacheId = $this->connection->database . "_" . $cacheRel . "_" . $cacheType;
@@ -1394,6 +1472,142 @@ class Model
             Cache::save($CachedString);
             return $rows;
         }
+    }
+
+    /**
+     * Fetches the catalog facts of every relation in $schemas with one query per kind of
+     * fact, and holds them on this instance. Until clearPreloaded() is called, the
+     * per-relation lookups (getPrimeryKey, isTableOrView, doesColumnExist, getTableComment,
+     * getColumnComments, getForeignConstrains, getConstrains(type 'c'), getIndexes,
+     * getChildTables, getColumns and the column read of getMetaData) answer from here.
+     *
+     * For a caller that walks most of a schema: asked one relation at a time, those lookups
+     * cost a dozen queries and twice as many cache round trips each, which is seconds for a
+     * schema of a few hundred relations when the cache is cold. A caller that only needs a
+     * few relations should not preload: each query here reads the whole schema.
+     *
+     * The facts are a snapshot. Always pair with clearPreloaded() in a finally, so nothing
+     * changed afterwards through this instance is answered from before the change.
+     *
+     * @param list<string> $schemas
+     */
+    public function preloadSchemas(array $schemas): void
+    {
+        $schemas = array_values(array_unique($schemas));
+        if (!$schemas) {
+            return;
+        }
+        $in = implode(", ", array_map([self::class, 'sqlLiteral'], $schemas));
+        $relkinds = "'" . implode("', '", array_keys(self::PRELOAD_RELKINDS)) . "'";
+        $all = function (string $sql, array $params = []): array {
+            $res = $this->prepare($sql);
+            $this->execute($res, $params);
+            return $this->fetchAll($res, 'assoc');
+        };
+        $p = [];
+
+        // The relations themselves. Every one gets an answer of each kind, so a relation
+        // without, say, foreign keys is not looked up again one by one.
+        $rows = $all("SELECT n.nspname AS _schema, c.relname AS _table, c.relkind,
+                             obj_description(c.oid, 'pg_class') AS comment
+                      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                      WHERE n.nspname IN ($in) AND c.relkind IN ($relkinds)");
+        foreach ($rows as $row) {
+            $key = $row['_schema'] . '.' . $row['_table'];
+            $p['isTableOrView'][$key] = ['data' => self::PRELOAD_RELKINDS[$row['relkind']], 'success' => true];
+            $p['tableComment'][$key] = $row['comment'];
+            $p['prikey'][$key] = ['attname' => 'gid']; // as getPrimeryKey() answers without a primary key
+            $p['attributes'][$key] = [];
+            $p['colComments'][$key] = [];
+            $p['foreignConstrain'][$key] = ['success' => true, 'data' => []];
+            $p['checkConstrain']['c'][$key] = ['success' => true, 'data' => []];
+            $p['childTables'][$key] = ['success' => true];
+            $p['indexes'][$key] = [];
+            $p['columns'][$key] = [];
+        }
+        if (!$rows) {
+            return;
+        }
+
+        // Columns, with their comments
+        $rows = $all(self::attributesSql(
+            "n.nspname IN ($in) AND c.relkind IN ($relkinds)",
+            "JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace",
+            ", n.nspname AS _schema, c.relname AS _table, col_description(a.attrelid, a.attnum) AS _comment"
+        ) . " ORDER BY a.attrelid, a.attnum");
+        foreach ($rows as $row) {
+            $key = $row['_schema'] . '.' . $row['_table'];
+            $p['colComments'][$key][$row['column_name']] = $row['_comment'];
+            unset($row['_schema'], $row['_table'], $row['_comment']);
+            $p['attributes'][$key][] = $row;
+        }
+
+        // Primary keys: the first key column, as getPrimeryKey() reads one row
+        $rows = $all("SELECT n.nspname AS _schema, c.relname AS _table, a.attname,
+                             format_type(a.atttypid, a.atttypmod) AS format_type
+                      FROM pg_index i
+                               JOIN pg_class c ON c.oid = i.indrelid
+                               JOIN pg_namespace n ON n.oid = c.relnamespace
+                               JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = ANY (i.indkey)
+                      WHERE i.indisprimary AND n.nspname IN ($in)
+                      ORDER BY a.attnum DESC");
+        foreach ($rows as $row) {
+            // Descending, so the lowest column number is the one left standing
+            $p['prikey'][$row['_schema'] . '.' . $row['_table']] = self::stripRelation($row);
+        }
+
+        // Foreign keys, by the relation that holds them
+        foreach ($all(self::foreignConstrainsSql("ns.nspname IN ($in)")) as $row) {
+            $p['foreignConstrain'][$row['_schema'] . '.' . $row['_table']]['data'][] = self::stripRelation($row);
+        }
+        foreach ($all(self::childTablesSql("sch.nspname IN ($in)")) as $row) {
+            $p['childTables'][$row['schema_name'] . '.' . $row['table_name']]['data'][] = self::childTableEntry($row);
+        }
+
+        // Check constraints
+        foreach ($all(self::constrainsSql("ns.nspname IN ($in) AND con1.contype = 'c'")) as $row) {
+            $p['checkConstrain']['c'][$row['schema'] . '.' . $row['relname']]['data'][] = $row;
+        }
+
+        // Indexes
+        $byRelation = [];
+        foreach ($all(self::indexesSql("n.nspname IN ($in)")) as $row) {
+            $byRelation[$row['schema'] . '.' . $row['table']][] = $row;
+        }
+        foreach ($p['indexes'] as $key => $none) {
+            $p['indexes'][$key] = self::indexesResponse($byRelation[$key] ?? []);
+        }
+
+        // The layer settings rows of settings.getColumns(), as getColumns() fetches them
+        $res = $this->prepare("SELECT * FROM settings.getColumns(:g, :r)");
+        $this->execute($res, [
+            'g' => "f_table_schema IN ($in)",
+            'r' => "raster_columns.r_table_schema IN ($in)",
+        ]);
+        foreach ($this->fetchAll($res) as $row) {
+            $key = $row['f_table_schema'] . '.' . $row['f_table_name'];
+            if (isset($p['columns'][$key])) {
+                $p['columns'][$key][] = $row;
+            }
+        }
+
+        // Only relations found in the first query are answered from here
+        foreach ($p as $kind => $byKey) {
+            if ($kind === 'checkConstrain') {
+                $byKey['c'] = array_intersect_key($byKey['c'], $p['isTableOrView']);
+            } else {
+                $byKey = array_intersect_key($byKey, $p['isTableOrView']);
+            }
+            $this->preloaded[$kind] = $kind === 'checkConstrain'
+                ? ['c' => $byKey['c'] + ($this->preloaded[$kind]['c'] ?? [])]
+                : $byKey + ($this->preloaded[$kind] ?? []);
+        }
+    }
+
+    /** Forgets what preloadSchemas() fetched; the lookups go back to the cache and the database. */
+    public function clearPreloaded(): void
+    {
+        $this->preloaded = [];
     }
 
     /**
@@ -1438,11 +1652,18 @@ class Model
      */
     public function getIndexes(?string $schema, string $table): array
     {
-        $response['is_primary'] = [];
-        $response['is_unique'] = [];
-        $response['indices'] = [];
-        $response['index_method'] = [];
-        $sql = "SELECT
+        if (isset($this->preloaded['indexes']["$schema.$table"])) {
+            return $this->preloaded['indexes']["$schema.$table"];
+        }
+        $res = $this->prepare(self::indexesSql("n.nspname = :schema AND t.relname = :table"));
+        $this->execute($res, ["schema" => $schema, "table" => $table]);
+        return self::indexesResponse($this->fetchAll($res, 'assoc'));
+    }
+
+    /** The indexes of the relations $filter selects (a condition on n and t), one row per indexed column. */
+    private static function indexesSql(string $filter): string
+    {
+        return "SELECT
                     n.nspname AS schema,
                     t.relname AS \"table\",
                     c.relname AS index,
@@ -1476,17 +1697,22 @@ class Model
                     n.nspname !~ '^pg_'
                 AND
                     c.relkind = 'i'
-                    AND n.nspname = :schema
-                AND t.relname = :table
+                    AND $filter
                 ORDER BY 1, 2, 3, 4";
-        $res = $this->prepare($sql);
-        $this->execute($res, ["schema" => $schema, "table" => $table]);
-        while ($row = $this->fetchRow($res)) {
+    }
+
+    /** The rows of indexesSql() for one relation, as getIndexes() answers. */
+    private static function indexesResponse(array $rows): array
+    {
+        $response['is_primary'] = [];
+        $response['is_unique'] = [];
+        $response['indices'] = [];
+        $response['index_method'] = [];
+        foreach ($rows as $row) {
             $response["index_method"][$row["column_name"]][] = $row["index_method"];
             $response["is_primary"][$row["column_name"]] = !empty($response["is_primary"][$row["column_name"]]) ? $response["is_primary"][$row["column_name"]] : $row["is_primary"];
             $response["is_unique"][$row["column_name"]] = !empty($response["is_unique"][$row["column_name"]]) ? $response["is_unique"][$row["column_name"]] : $row["is_unique"];
             $response["indices"][] = $row;
-
         }
         return $response;
     }
@@ -1961,6 +2187,9 @@ class Model
      */
     protected function getColumnComments(string $schema, string $table): array
     {
+        if (isset($this->preloaded['colComments']["$schema.$table"])) {
+            return $this->preloaded['colComments']["$schema.$table"];
+        }
         $cacheType = 'colComments';
         $cacheRel = md5($schema . '.' . $table);
         $cacheId = $this->connection->database . '_' . $cacheRel . '_' . $cacheType;
@@ -2004,6 +2233,9 @@ class Model
      */
     public function getTableComment(string $schema, string $table): ?string
     {
+        if (array_key_exists("$schema.$table", $this->preloaded['tableComment'] ?? [])) {
+            return $this->preloaded['tableComment']["$schema.$table"];
+        }
         $cacheType = 'tableComment';
         $cacheRel = md5($schema . '.' . $table);
         $cacheId = $this->connection->database . '_' . $cacheRel . '_' . $cacheType;
