@@ -437,9 +437,12 @@ class Util
      * @return string|bool
      * @throws Exception
      */
-    public static function wget(string $url, int $connectTimeout = 10, int $timeout = 0): string|bool
+    public static function wget(string $url, int $connectTimeout = 10, int $timeout = 0, ?string $proxy = null): string|bool
     {
         $ch = curl_init($url);
+        if ($proxy !== null && $proxy !== '') {
+            curl_setopt($ch, CURLOPT_PROXY, $proxy);
+        }
         curl_setopt($ch, CURLOPT_CUSTOMREQUEST, "GET");
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);

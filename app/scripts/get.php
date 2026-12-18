@@ -16,6 +16,7 @@ use app\conf\Connection;
 use app\inc\Cache;
 use app\inc\OgrGml;
 use app\inc\SchedulerLock;
+use app\inc\SchedulerProxy;
 use app\inc\Util;
 use app\inc\WfsPaging;
 use app\models\Layer;
@@ -27,6 +28,19 @@ $memoryLimit = App::$param['memoryLimit'] ?? '128M';
 ini_set('memory_limit', $memoryLimit);
 
 Cache::setInstance();
+
+// Forward proxy for the source hosts listed in gc2scheduler.proxy.hosts; every
+// other source is fetched directly. See app/inc/SchedulerProxy.php.
+$schedulerProxy = SchedulerProxy::fromConfig(App::$param['gc2scheduler']['proxy'] ?? null);
+
+/**
+ * The proxy URL for a request to $url, or null when it is fetched directly.
+ */
+function proxyFor(string $url): ?string
+{
+    global $schedulerProxy;
+    return $schedulerProxy->forUrl($url);
+}
 
 
 $report = [];
@@ -287,8 +301,12 @@ if (sizeof(explode("|http", $url)) > 1) {
         // An explicit timeout: without one this blocks on the default
         // default_socket_timeout while holding the job lock. false (failed
         // HEAD/GET) is not fatal -- the extension check below still decides.
-        $ctx = stream_context_create(['http' => ['timeout' => 30]]);
-        $headers = get_headers($url, false, $ctx) ?: [];
+        if (($headerProxy = proxyFor($url)) !== null) {
+            $headers = SchedulerProxy::headers($url, $headerProxy, 30);
+        } else {
+            $ctx = stream_context_create(['http' => ['timeout' => 30]]);
+            $headers = get_headers($url, false, $ctx) ?: [];
+        }
         // Util::headersSayZip() rather than one exact spelling of the type: GC2's
         // own SQL API answers "application/zip, application/octet-stream" for a
         // format=ogr/… query, which an exact comparison misses — and the URL of
@@ -317,6 +335,13 @@ if (sizeof(explode("|http", $url)) > 1) {
             $getFunction = "getCmd"; // Service or single file
         }
     }
+}
+
+if (($jobProxy = proxyFor($url)) !== null) {
+    print "\nInfo: Fetching through proxy " . SchedulerProxy::redact($jobProxy) . " (gc2scheduler.proxy).";
+    // ogr2ogr inherits this: GDAL's own HTTP requests (the schemas the GMLAS
+    // driver resolves, for one) then leave through the same proxy.
+    putenv("GDAL_HTTP_PROXY=" . $jobProxy);
 }
 
 $dir = App::$param['path'] . "app/tmp/" . $db . "/__vectors";
@@ -473,6 +498,9 @@ function getCmd(): void
     curl_setopt($ch, CURLOPT_FILE, $fp);
     curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
     curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+    if (($proxy = proxyFor($url)) !== null) {
+        curl_setopt($ch, CURLOPT_PROXY, $proxy);
+    }
     curl_exec($ch);
     if (curl_errno($ch)) {
         $error_msg = curl_error($ch);
@@ -574,7 +602,7 @@ function fetchPart(string $label, string $requestUrl): array
 
     $cellTemp = "_" . time() . "_cell_" . md5(microtime() . rand());
 
-    if (!file_put_contents($tmpDir . $gmlName, Util::wget($requestUrl))) {
+    if (!file_put_contents($tmpDir . $gmlName, Util::wget($requestUrl, 10, 0, proxyFor($requestUrl)))) {
         print "\nError: could not get GML for {$label}";
         $pass = false;
     } else {
@@ -998,7 +1026,7 @@ function getCmdWfsPaging(): void
     } else {
         $property = null;
         try {
-            $xsd = Util::wget($wfsPaging->describeFeatureTypeUrl(), 10, 120);
+            $xsd = Util::wget($wfsPaging->describeFeatureTypeUrl(), 10, 120, proxyFor($wfsPaging->describeFeatureTypeUrl()));
             $property = is_string($xsd) ? WfsPaging::pickSortProperty($xsd) : null;
         } catch (Throwable $e) {
             print "\nWarning: DescribeFeatureType failed: " . $e->getMessage();
@@ -1115,7 +1143,7 @@ function getCmdFile(): void
         $path = $dir . "/" . $key;
         $fileRes = fopen($path, 'w');
         try {
-            file_put_contents($path, Util::wget($file));
+            file_put_contents($path, Util::wget($file, 10, 0, proxyFor($file)));
         } catch (Exception $e) {
             print "Error: ";
             print $file . "   ";
@@ -1164,6 +1192,9 @@ function getCmdZip(): void
     curl_setopt($ch, CURLOPT_FILE, $fp);
     curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
     curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+    if (($proxy = proxyFor($url)) !== null) {
+        curl_setopt($ch, CURLOPT_PROXY, $proxy);
+    }
     curl_exec($ch);
     if (curl_errno($ch)) {
         $error_msg = curl_error($ch);
