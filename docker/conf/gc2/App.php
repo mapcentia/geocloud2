@@ -232,6 +232,19 @@ class App
             // features and no more, so the job succeeds with truncated data. Paging
             // is what guarantees the whole relation.
             "useCount" => true,
+
+            // Forward proxy for imports from the listed source hosts, for
+            // providers that only answer clients in their own country or from
+            // an allow-listed address. Only a job whose URL host matches goes
+            // through the proxy; every other job is fetched directly.
+            // url: as libcurl takes it, credentials included.
+            // hosts: "wfs.example.dk" (that host), "*.example.dk" (its
+            // sub-domains, not example.dk itself) or "*" (every host).
+            // Left out or with an empty hosts list: no proxy.
+            //"proxy" => array(
+            //    "url" => "http://user:secret@proxy.example.dk:3128",
+            //    "hosts" => array("wfs.example.dk", "*.example.dk"),
+            //),
         ),
 
         // Allowed origins for CORS
