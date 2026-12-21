@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [CalVer](https://calver.org/).
 
+## [2026.12.0] - 2026-21-12
+### Added
+- Feature (scheduler): fetch listed source hosts through a forward proxy.
+
+Config (app/conf/App.php):
+```php
+"gc2scheduler" => [
+    "proxy" => [
+    "url" => "http://user:secret@proxy.example.dk:3128",
+    "hosts" => ["wfs.example.dk", "*.kommune.dk"],
+    ],
+]
+```
+
+### Changed
+- Use square legend key size (18x18)
+- Raise upload size limit to 10000mb for bitmaps.
+
+### Fixed
+- Optimization of Layer::getAll()
+- Allow empty properties in v4 validation of users.
+
 ## [2026.12.0] - 2026-15-12
 ### Added
 - Views and materialized views in v4. `POST /api/v4/schemas/{schema}/views` creates one from a SELECT (`{"name": …, "definition": …, "materialized": false}`, one object or an array; an array is created in the order given and in one transaction, so a later view may select from an earlier one and one failure creates none). `GET /api/v4/schemas/{schema}/views[/{view}]` returns `name`, `definition` (as PostgreSQL stores it), `materialized` and `populated`. `PATCH …/views/{view}` with `{"definition": …}` replaces the definition of a plain view (`CREATE OR REPLACE VIEW`, so the existing columns must be kept). A materialized view is always created without data and cannot be read until it has been refreshed. Its definition cannot be replaced (`409 MATERIALIZED_VIEW_NOT_REPLACEABLE`): drop it and create it again. Dropping, renaming, comments, columns and privileges are done through the Table API, as before. The definition is run as one statement; a second statement in it is refused (`400 INVALID_DEFINITION`, with PostgreSQL's message). Database owner only.
