@@ -4,7 +4,7 @@ networks:
 
 services:
   mapserver:
-    image: mapcentia/mapserver:php8.4-trixie-5
+    image: mapcentia/mapserver:php8.4-trixie-6
     privileged: true
     build:
       context: .
@@ -15,7 +15,7 @@ services:
         - PHP_VERSION=8.4
         - DEBIAN_CODENAME=trixie
   gc2:
-    image: mapcentia/gc2:php8.4-trixie-5
+    image: mapcentia/gc2:php8.4-trixie-6
     privileged: true
     build:
       context: .
@@ -27,6 +27,7 @@ services:
         - DEBIAN_CODENAME=trixie
   dev:
     image: dev
+    container_name: dev
     restart: unless-stopped
     privileged: true
     build:
@@ -203,7 +204,7 @@ services:
         limits:
           cpus: '16'
   postgis:
-    image: mapcentia/postgis:pg17-postgis3-php8.4-trixie-1
+    image: mapcentia/postgis:pg17-postgis3-trixie-2
     build:
       context: ./postgis
       dockerfile: Dockerfile
