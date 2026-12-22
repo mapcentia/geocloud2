@@ -357,6 +357,8 @@ SQL;
         $sqls[] = "ALTER TABLE settings.function_invocations ADD COLUMN invocation_type VARCHAR(16) NOT NULL DEFAULT 'sync'";
         $sqls[] = "ALTER TABLE settings.function_invocations ADD COLUMN context JSONB";
         $sqls[] = "CREATE INDEX function_invocations_pending_idx ON settings.function_invocations (created) WHERE status = 'pending' AND invocation_type = 'async'";
+        // The invocation lists (GET /api/v4/functions/invocations) read newest first.
+        $sqls[] = "CREATE INDEX IF NOT EXISTS function_invocations_created_idx ON settings.function_invocations (created DESC)";
         // Triggers (Phase 3): owner identity for system-triggered runs + schedule bookkeeping.
         $sqls[] = "ALTER TABLE settings.functions ADD COLUMN owner_context JSONB";
         $sqls[] = "ALTER TABLE settings.functions ADD COLUMN last_scheduled_at TIMESTAMP WITH TIME ZONE";

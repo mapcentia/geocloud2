@@ -253,12 +253,23 @@ class Func extends Model
             $where .= " AND username = :username";
             $params['username'] = $userName;
         }
-        $sql = "UPDATE settings.functions SET
-                    name = :newName, runtime = :runtime, handler = :handler, code = :code,
-                    code_sha = :code_sha, env = :env, memory_mb = :memory_mb, timeout_s = :timeout_s,
-                    triggers = :triggers, version = :version, package = :package, updated = now()
-                $where
-                RETURNING uuid, name";
+        // Invocations refer to their function by name, so a rename takes them along (in the
+        // same statement): they would otherwise be listed under a function that is gone.
+        $params['oldName'] = $name;
+        $params['renamedTo'] = $params['newName'];
+        $sql = "WITH updated AS (
+                    UPDATE settings.functions SET
+                        name = :newName, runtime = :runtime, handler = :handler, code = :code,
+                        code_sha = :code_sha, env = :env, memory_mb = :memory_mb, timeout_s = :timeout_s,
+                        triggers = :triggers, version = :version, package = :package, updated = now()
+                    $where
+                    RETURNING uuid, name
+                ), renamed AS (
+                    UPDATE settings.function_invocations SET function_name = :renamedTo
+                    WHERE function_name = :oldName AND function_name <> :renamedTo
+                      AND EXISTS (SELECT 1 FROM updated)
+                )
+                SELECT uuid, name FROM updated";
         $res = $this->prepare($sql);
         $this->execute($res, $params);
         $row = $res->fetch(PDO::FETCH_ASSOC);
@@ -269,7 +280,7 @@ class Func extends Model
     }
 
     /**
-     * Deletes a function by name.
+     * Deletes a function by name, and its invocation records with it.
      *
      * @throws GC2Exception If the function is missing or the user is not allowed.
      */
@@ -282,7 +293,16 @@ class Func extends Model
             $where .= " AND username = :username";
             $params['username'] = $userName;
         }
-        $sql = "DELETE FROM settings.functions $where RETURNING uuid, name";
+        // The function's invocations go with it, in the same statement. They are addressed
+        // through the function (/functions/{name}/invocations/{id}), so left behind they
+        // could be listed but not opened, and a queued one could never run.
+        $sql = "WITH deleted AS (
+                    DELETE FROM settings.functions $where RETURNING uuid, name
+                ), invocations AS (
+                    DELETE FROM settings.function_invocations
+                    WHERE function_name IN (SELECT name FROM deleted)
+                )
+                SELECT uuid, name FROM deleted";
         $res = $this->prepare($sql);
         $this->execute($res, $params);
         if (!$res->fetch(PDO::FETCH_ASSOC)) {
@@ -417,16 +437,33 @@ class Func extends Model
     }
 
     /**
-     * Lists invocation records for a function, newest first.
+     * Lists invocation summaries, newest first: of one function, or across every function
+     * of the database when $functionName is null. The heavy columns (request, response,
+     * logs, context) are left out; getInvocation() has them. `source` is the context's
+     * source ('schedule', 'db' or null for an API call).
      */
-    public function getInvocations(string $functionName, int $limit = 50): array
+    public function getInvocations(?string $functionName = null, ?string $status = null, int $limit = 100): array
     {
-        $sql = "SELECT * FROM settings.function_invocations
-                WHERE function_name = :function_name
-                ORDER BY created DESC
+        $where = [];
+        $params = [];
+        if ($functionName !== null) {
+            $where[] = "function_name = :function_name";
+            $params['function_name'] = $functionName;
+        }
+        if ($status !== null) {
+            $where[] = "status = :status";
+            $params['status'] = $status;
+        }
+        $sql = "SELECT uuid, function_name, status, invocation_type, username, error, duration_ms, created, finished,
+                       context->>'source' AS source
+                FROM settings.function_invocations
+                " . ($where ? "WHERE " . implode(" AND ", $where) : "") . "
+                ORDER BY created DESC, uuid
                 LIMIT :limit";
         $res = $this->prepare($sql);
-        $res->bindValue(':function_name', $functionName);
+        foreach ($params as $key => $value) {
+            $res->bindValue(":$key", $value);
+        }
         $res->bindValue(':limit', $limit, PDO::PARAM_INT);
         $this->execute($res);
         return [
