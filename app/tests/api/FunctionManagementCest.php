@@ -335,6 +335,108 @@ class FunctionManagementCest
         ]);
     }
 
+    public function shouldReturnFullInvocationRecord(ApiTester $I)
+    {
+        $this->auth($I);
+        $I->sendGET('/api/v4/functions/' . $this->functionName . '/invocations/' . $this->asyncInvocationId);
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $I->seeResponseContainsJson([
+            'type' => 'async',
+            'trigger' => 'manual',
+            'username' => $this->userId,
+            'request' => ['foo' => 'bar'],
+        ]);
+        $record = json_decode($I->grabResponse(), true);
+        foreach (['response', 'logs', 'error', 'duration_ms', 'created', 'finished'] as $key) {
+            $I->assertArrayHasKey($key, $record);
+        }
+    }
+
+    public function shouldListInvocationsAcrossFunctions(ApiTester $I)
+    {
+        $this->auth($I);
+        $I->sendGET('/api/v4/functions/invocations');
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $I->seeResponseIsJson();
+        $list = json_decode($I->grabResponse(), true);
+        $I->assertTrue(array_is_list($list), 'a bare JSON array');
+        // The sync run that failed with the stub runner and the queued async one
+        $I->assertGreaterOrEquals(2, count($list));
+        foreach ($list as $item) {
+            $I->assertSame(
+                ['invocation', 'function', 'status', 'type', 'trigger', 'username', 'error', 'duration_ms', 'created', 'finished'],
+                array_keys($item),
+                'a summary has no request, response or logs'
+            );
+        }
+        // Newest first
+        $created = array_column($list, 'created');
+        $sorted = $created;
+        usort($sorted, fn($a, $b) => strtotime($b) <=> strtotime($a));
+        $I->assertSame($sorted, $created);
+        $I->assertSame($this->asyncInvocationId, $list[0]['invocation']);
+        $I->assertSame($this->functionName, $list[0]['function']);
+        $I->assertSame('async', $list[0]['type']);
+        $I->assertSame('manual', $list[0]['trigger']);
+        $I->assertSame($this->userId, $list[0]['username']);
+        $types = array_column($list, 'type', 'status');
+        $I->assertSame('sync', $types['failed']);
+    }
+
+    public function shouldFilterInvocationsAcrossFunctions(ApiTester $I)
+    {
+        $this->auth($I);
+        $I->sendGET('/api/v4/functions/invocations?status=pending');
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $list = json_decode($I->grabResponse(), true);
+        $I->assertSame([$this->asyncInvocationId], array_column($list, 'invocation'));
+
+        $I->sendGET('/api/v4/functions/invocations?function=' . $this->functionName . '&limit=1');
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $I->assertCount(1, json_decode($I->grabResponse(), true));
+
+        $I->sendGET('/api/v4/functions/invocations?function=no_such_function');
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $I->assertSame([], json_decode($I->grabResponse(), true));
+    }
+
+    public function shouldRejectInvalidInvocationListParams(ApiTester $I)
+    {
+        $this->auth($I);
+        foreach (['status=done', 'limit=0', 'limit=1001', 'limit=abc', 'function=a%20b'] as $query) {
+            $I->sendGET('/api/v4/functions/invocations?' . $query);
+            $I->seeResponseCodeIs(HttpCode::BAD_REQUEST);
+            $I->seeResponseContainsJson(['errorCode' => 'INVALID_REQUEST']);
+        }
+        $I->sendGET('/api/v4/functions/' . $this->functionName . '/invocations?status=done');
+        $I->seeResponseCodeIs(HttpCode::BAD_REQUEST);
+    }
+
+    public function shouldListFunctionInvocationsAsSummaries(ApiTester $I)
+    {
+        $this->auth($I);
+        $I->sendGET('/api/v4/functions/' . $this->functionName . '/invocations?status=failed&limit=5');
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $list = json_decode($I->grabResponse(), true);
+        $I->assertCount(1, $list);
+        $I->assertSame('failed', $list[0]['status']);
+        $I->assertArrayNotHasKey('request', $list[0]);
+        $I->assertArrayNotHasKey('logs', $list[0]);
+        $I->assertStringContainsString('runtime is not configured', $list[0]['error']);
+    }
+
+    public function shouldRejectReservedFunctionName(ApiTester $I)
+    {
+        $this->auth($I);
+        $I->sendPOST('/api/v4/functions', json_encode([
+            'name' => 'invocations',
+            'runtime' => 'nodejs20',
+            'handler' => 'index.handler',
+            'code' => 'export const handler = async () => ({});',
+        ]));
+        $I->seeResponseCodeIs(HttpCode::BAD_REQUEST);
+    }
+
     public function shouldReturn404ForUnknownInvocation(ApiTester $I)
     {
         $this->auth($I);
@@ -350,6 +452,27 @@ class FunctionManagementCest
         $I->seeResponseContainsJson(['errorCode' => 'NO_FUNCTION_ERROR']);
     }
 
+    public function shouldKeepInvocationsOnRename(ApiTester $I)
+    {
+        $this->auth($I);
+        $oldName = $this->functionName;
+        $newName = $oldName . '_renamed';
+        $I->stopFollowingRedirects();
+        $I->sendPATCH('/api/v4/functions/' . $oldName, json_encode(['name' => $newName]));
+        $I->seeResponseCodeIs(HttpCode::SEE_OTHER);
+        $I->startFollowingRedirects();
+        $this->functionName = $newName;
+
+        $I->sendGET('/api/v4/functions/invocations?function=' . $oldName);
+        $I->assertSame([], json_decode($I->grabResponse(), true));
+        $I->sendGET('/api/v4/functions/invocations?function=' . $newName);
+        $I->assertCount(2, json_decode($I->grabResponse(), true));
+        // And they can still be opened
+        $I->sendGET('/api/v4/functions/' . $newName . '/invocations/' . $this->asyncInvocationId);
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $I->seeResponseContainsJson(['function' => $newName]);
+    }
+
     public function shouldDeleteFunction(ApiTester $I)
     {
         $this->auth($I);
@@ -362,6 +485,14 @@ class FunctionManagementCest
         $this->auth($I);
         $I->sendGET('/api/v4/functions/' . $this->functionName);
         $I->seeResponseCodeIs(HttpCode::NOT_FOUND);
+    }
+
+    public function shouldDeleteInvocationsWithFunction(ApiTester $I)
+    {
+        $this->auth($I);
+        $I->sendGET('/api/v4/functions/invocations?function=' . $this->functionName);
+        $I->seeResponseCodeIs(HttpCode::OK);
+        $I->assertSame([], json_decode($I->grabResponse(), true));
     }
 
     /**

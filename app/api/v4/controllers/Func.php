@@ -39,7 +39,8 @@ use Symfony\Component\Validator\Constraints as Assert;
  * Class Func
  *
  * Control-plane API for Lambda-like functions. CRUD lives on
- * /api/v4/functions/{name}; invocations on /api/v4/functions/{name}/invocations.
+ * /api/v4/functions/{name}; invocations on /api/v4/functions/{name}/invocations,
+ * and across all functions on /api/v4/functions/invocations.
  * Execution is delegated to a FunctionRunner (see conf key "functionRunner").
  *
  * Named Func because "Function" is a reserved word in PHP. The resource is
@@ -66,11 +67,47 @@ use Symfony\Component\Validator\Constraints as Assert;
     ],
     type: "object"
 )]
+#[OA\Schema(
+    schema: "FunctionInvocationSummary",
+    description: "One run of a function, without its payloads.",
+    required: ["invocation", "function", "status", "type", "trigger", "created"],
+    properties: [
+        new OA\Property(property: "invocation", description: "Invocation id.", type: "string", format: "uuid"),
+        new OA\Property(property: "function", description: "Name of the function that ran.", type: "string", example: "resizeImage"),
+        new OA\Property(property: "status", type: "string", enum: ["pending", "running", "succeeded", "failed"]),
+        new OA\Property(property: "type", description: "Whether the caller waited for the result (sync) or the run was queued (async).", type: "string", enum: ["sync", "async"]),
+        new OA\Property(property: "trigger", description: "How the run was started: an API call (manual), the function's cron schedule, or a database event.", type: "string", enum: ["manual", "schedule", "event"]),
+        new OA\Property(property: "username", description: "The user the function ran as.", type: "string", nullable: true),
+        new OA\Property(property: "error", description: "Error message of a failed run.", type: "string", nullable: true),
+        new OA\Property(property: "duration_ms", description: "Run time in milliseconds.", type: "integer", nullable: true),
+        new OA\Property(property: "created", description: "When the invocation was created.", type: "string", format: "date-time"),
+        new OA\Property(property: "finished", description: "When the run ended.", type: "string", format: "date-time", nullable: true),
+    ],
+    type: "object"
+)]
+#[OA\Schema(
+    schema: "FunctionInvocation",
+    description: "One run of a function, with its payloads.",
+    allOf: [
+        new OA\Schema(ref: "#/components/schemas/FunctionInvocationSummary"),
+        new OA\Schema(properties: [
+            new OA\Property(property: "request", description: "The event the function was invoked with. Any JSON value, or null."),
+            new OA\Property(property: "response", description: "What the function returned. Any JSON value, or null."),
+            new OA\Property(property: "logs", description: "Captured log output.", type: "string", nullable: true),
+        ], type: "object"),
+    ]
+)]
 #[AcceptableMethods(['GET', 'POST', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'])]
 #[OA\SecurityScheme(securityScheme: 'bearerAuth', type: 'http', name: 'bearerAuth', in: 'header', bearerFormat: 'JWT', scheme: 'bearer')]
 #[Controller(route: 'api/v4/functions/[name]/(action)/[id]', scope: Scope::SUB_USER_ALLOWED)]
 class Func extends AbstractApi
 {
+    /** Path segment of the invocation lists; reserved, so not a valid function name. */
+    private const string INVOCATIONS = 'invocations';
+    private const array INVOCATION_STATUSES = ['pending', 'running', 'succeeded', 'failed'];
+    private const int INVOCATIONS_DEFAULT_LIMIT = 100;
+    private const int INVOCATIONS_MAX_LIMIT = 1000;
+
     private FuncModel $func;
 
     public function __construct(public readonly Route2 $route, Connection $connection)
@@ -94,6 +131,10 @@ class Func extends AbstractApi
     public function get_index(): Response
     {
         $name = $this->route->getParam('name');
+        // /api/v4/functions/invocations: the route reads the segment as a function name
+        if ($name === self::INVOCATIONS) {
+            return $this->allInvocations();
+        }
         if (!empty($name)) {
             $row = $this->func->getByName($name)['data'];
             return $this->getResponse([self::format($row)], single: true);
@@ -393,15 +434,43 @@ class Func extends AbstractApi
     }
 
     /**
-     * Get the status/result of one invocation, or list recent invocations for a
-     * function when no id is given.
+     * List recent invocations across every function of the database, newest first.
+     * Reached through get_index(), because the route reads "invocations" as {name}.
      *
      * @throws GC2Exception
      */
-    #[OA\Get(path: '/api/v4/functions/{name}/invocations/{id}', operationId: 'getInvocation', description: "Get an invocation record, or list recent invocations.", tags: ['Functions'])]
+    #[OA\Get(path: '/api/v4/functions/invocations', operationId: 'getInvocations', description: "List recent invocations across all functions, newest first; filter with function, status and limit. Each item is a summary: invocation (uuid), function (name), status (pending|running|succeeded|failed), type (sync|async), trigger (manual|schedule|event: an API call, the cron schedule or a database event), username, error, duration_ms, created, finished. Use getInvocation for the request, response and logs of one invocation.", tags: ['Functions'])]
+    #[OA\Parameter(name: 'function', description: 'Only invocations of this function.', in: 'query', required: false, schema: new OA\Schema(type: 'string'), example: 'resizeImage')]
+    #[OA\Parameter(name: 'status', description: 'Only invocations with this status.', in: 'query', required: false, schema: new OA\Schema(type: 'string', enum: ['pending', 'running', 'succeeded', 'failed']))]
+    #[OA\Parameter(name: 'limit', description: 'Maximum number of invocations to return.', in: 'query', required: false, schema: new OA\Schema(type: 'integer', default: 100, maximum: 1000, minimum: 1))]
+    #[OA\Response(response: 200, description: 'Ok', content: new OA\JsonContent(type: "array", items: new OA\Items(ref: "#/components/schemas/FunctionInvocationSummary")))]
+    #[OA\Response(response: 400, description: 'Bad request')]
+    #[AcceptableAccepts(['application/json', '*/*'])]
+    public function allInvocations(): Response
+    {
+        $function = $_GET['function'] ?? null;
+        if ($function !== null && (!is_string($function) || !preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*$/', $function))) {
+            throw new GC2Exception("'function' must be a function name", 400, null, "INVALID_REQUEST");
+        }
+        $rows = $this->func->getInvocations($function, $this->statusParam(), $this->limitParam())['data'];
+        return $this->getResponse(array_map(fn($r) => self::formatInvocationSummary($r), $rows));
+    }
+
+    /**
+     * Get one invocation with its request, response and logs, or list the recent
+     * invocations of a function (as summaries) when no id is given.
+     *
+     * @throws GC2Exception
+     */
+    #[OA\Get(path: '/api/v4/functions/{name}/invocations/{id}', operationId: 'getInvocation', description: "Get one invocation record: the summary fields of getInvocations plus request, response and logs. Without an id the function's recent invocations are listed as summaries, newest first; getInvocations with function=<name> is the preferred way to list.", tags: ['Functions'])]
     #[OA\Parameter(name: 'name', description: 'Function name', in: 'path', required: true, schema: new OA\Schema(type: 'string'), example: 'resizeImage')]
     #[OA\Parameter(name: 'id', description: 'Invocation id', in: 'path', required: false, schema: new OA\Schema(type: 'string'))]
-    #[OA\Response(response: 200, description: 'Ok', content: new OA\MediaType('application/json'))]
+    #[OA\Parameter(name: 'status', description: 'List only: invocations with this status.', in: 'query', required: false, schema: new OA\Schema(type: 'string', enum: ['pending', 'running', 'succeeded', 'failed']))]
+    #[OA\Parameter(name: 'limit', description: 'List only: maximum number of invocations to return.', in: 'query', required: false, schema: new OA\Schema(type: 'integer', default: 100, maximum: 1000, minimum: 1))]
+    #[OA\Response(response: 200, description: 'Ok', content: new OA\JsonContent(oneOf: [new OA\Schema(ref: "#/components/schemas/FunctionInvocation"),
+        new OA\Schema(type: "array", items: new OA\Items(ref: "#/components/schemas/FunctionInvocationSummary"))])
+    )]
+    #[OA\Response(response: 400, description: 'Bad request')]
     #[OA\Response(response: 404, description: 'Not found')]
     #[AcceptableAccepts(['application/json', '*/*'])]
     public function get_invocations(): Response
@@ -417,8 +486,39 @@ class Func extends AbstractApi
             }
             return $this->getResponse([self::formatInvocation($row)], single: true);
         }
-        $rows = array_map(fn($r) => self::formatInvocation($r), $this->func->getInvocations($name)['data']);
-        return $this->getResponse($rows);
+        $rows = $this->func->getInvocations($name, $this->statusParam(), $this->limitParam())['data'];
+        return $this->getResponse(array_map(fn($r) => self::formatInvocationSummary($r), $rows));
+    }
+
+    /**
+     * The ?status filter of the invocation lists.
+     *
+     * @throws GC2Exception
+     */
+    private function statusParam(): ?string
+    {
+        $status = $_GET['status'] ?? null;
+        if ($status !== null && !in_array($status, self::INVOCATION_STATUSES, true)) {
+            throw new GC2Exception("'status' must be one of: " . implode(', ', self::INVOCATION_STATUSES), 400, null, "INVALID_REQUEST");
+        }
+        return $status;
+    }
+
+    /**
+     * The ?limit of the invocation lists.
+     *
+     * @throws GC2Exception
+     */
+    private function limitParam(): int
+    {
+        if (!isset($_GET['limit'])) {
+            return self::INVOCATIONS_DEFAULT_LIMIT;
+        }
+        $limit = filter_var($_GET['limit'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => self::INVOCATIONS_MAX_LIMIT]]);
+        if ($limit === false) {
+            throw new GC2Exception("'limit' must be an integer from 1 to " . self::INVOCATIONS_MAX_LIMIT, 400, null, "INVALID_REQUEST");
+        }
+        return $limit;
     }
 
     /**
@@ -500,17 +600,23 @@ class Func extends AbstractApi
     }
 
     /**
-     * Shape a settings.function_invocations row for the API response.
+     * Shape a settings.function_invocations row as a list item: everything but the
+     * payloads. `source` is context->>'source' (see FuncModel::getInvocations()).
      */
-    private static function formatInvocation(array $row): array
+    private static function formatInvocationSummary(array $row): array
     {
         return [
             'invocation' => $row['uuid'],
             'function' => $row['function_name'],
             'status' => $row['status'],
-            'request' => isset($row['request']) ? json_decode($row['request']) : null,
-            'response' => isset($row['response']) ? json_decode($row['response']) : null,
-            'logs' => $row['logs'] ?? null,
+            'type' => $row['invocation_type'] ?? 'sync',
+            // The scheduler and the event dispatcher stamp their runs; an API call does not
+            'trigger' => match ($row['source'] ?? null) {
+                'schedule' => 'schedule',
+                'db' => 'event',
+                default => 'manual',
+            },
+            'username' => $row['username'] ?? null,
             'error' => $row['error'] ?? null,
             'duration_ms' => isset($row['duration_ms']) ? (int)$row['duration_ms'] : null,
             'created' => $row['created'] ?? null,
@@ -518,10 +624,25 @@ class Func extends AbstractApi
         ];
     }
 
+    /**
+     * Shape a full settings.function_invocations row: the summary plus the payloads.
+     */
+    private static function formatInvocation(array $row): array
+    {
+        $context = isset($row['context']) ? json_decode($row['context'], true) : null;
+        return self::formatInvocationSummary($row + ['source' => $context['source'] ?? null]) + [
+                'request' => isset($row['request']) ? json_decode($row['request']) : null,
+                'response' => isset($row['response']) ? json_decode($row['response']) : null,
+                'logs' => $row['logs'] ?? null,
+            ];
+    }
+
     static public function getAssert(): Assert\Collection
     {
         $isPatch = Input::getMethod() === 'patch';
-        $nameRule = [new Assert\Type('string'), new Assert\NotBlank(), new Assert\Regex('/^[a-zA-Z_][a-zA-Z0-9_]*$/')];
+        $nameRule = [new Assert\Type('string'), new Assert\NotBlank(), new Assert\Regex('/^[a-zA-Z_][a-zA-Z0-9_]*$/'),
+            // /api/v4/functions/invocations is the list of invocations across functions
+            new Assert\NotIdenticalTo(value: self::INVOCATIONS, message: "'invocations' is reserved and cannot be a function name.")];
         $runtimeRule = [new Assert\Type('string'), new Assert\Choice(choices: ['nodejs20', 'python312'])];
         $stringRule = [new Assert\Type('string'), new Assert\NotBlank()];
 
