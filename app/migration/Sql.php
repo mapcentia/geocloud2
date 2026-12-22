@@ -575,6 +575,30 @@ SQL;
         // The workflow lists pick the latest entry per feature; without an index every list
         // read the whole log.
         $sqls[] = "CREATE INDEX IF NOT EXISTS workflow_table_version_idx ON settings.workflow (f_schema_name, f_table_name, version_gid, created DESC)";
+        $sqls[] = <<<'SQL'
+CREATE OR REPLACE FUNCTION _gc2_function_event() RETURNS TRIGGER AS $$
+DECLARE
+  t text;
+  snap jsonb := null;
+BEGIN
+  IF TG_OP = 'INSERT' OR TG_OP = 'UPDATE'
+  THEN
+    EXECUTE 'SELECT $1.'||TG_ARGV[0] USING NEW INTO t;
+  ELSEIF TG_OP = 'DELETE'
+    THEN
+      EXECUTE 'SELECT $1.'||TG_ARGV[0] USING OLD INTO t;
+      -- Optional before-snapshot: pass 'snapshot' as TG_ARGV[3] to enable
+      IF TG_NARGS > 3 AND TG_ARGV[3] = 'snapshot' THEN
+        snap := row_to_json(OLD)::jsonb;
+      END IF;
+  END IF;
+  INSERT INTO settings.outbox (op, schema_name, table_name, pk_column, pk_value, payload)
+  VALUES (left(TG_OP, 1), TG_ARGV[1], TG_ARGV[2], TG_ARGV[0], t, snap);
+  PERFORM pg_notify('_gc2_outbox_wake', '');
+  RETURN null;
+END;
+$$ LANGUAGE plpgsql;
+SQL;
         include 'Views1.php';
         return $sqls;
     }
