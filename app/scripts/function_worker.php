@@ -43,6 +43,12 @@ foreach ($dbs as $db) {
         continue;
     }
     $connection = new Connection(database: $db);
+    if (!Database::isGc2($connection)) {
+        // No settings schema: not a GC2 database, so there is nothing to do and no
+        // reason to fail a query against it on every run.
+        Model::disconnect($connection);
+        continue;
+    }
     try {
         $summary = new FunctionWorker($connection)->processPending($batchPerDb);
         if ($summary['processed'] > 0) {

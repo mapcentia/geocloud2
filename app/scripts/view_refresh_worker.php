@@ -68,6 +68,12 @@ foreach ($databases as $database) {
         continue;
     }
     $connection = new Connection(database: $database);
+    if (!Database::isGc2($connection)) {
+        // No settings schema: not a GC2 database, so there is nothing to do and no
+        // reason to fail a query against it on every run.
+        Model::disconnect($connection);
+        continue;
+    }
     try {
         $jobs = new ViewRefreshJob(connection: $connection);
         $n = new ViewRefreshWorker($connection, $jobs)->reap();

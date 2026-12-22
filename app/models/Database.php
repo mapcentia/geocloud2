@@ -211,6 +211,27 @@ class Database extends Model
     }
 
     /**
+     * Tells whether the database of a Connection is a GC2 database, i.e. has the settings
+     * schema. The scripts that loop over listAllDbs() ask this before they touch
+     * settings.*: a foreign database in the cluster would otherwise fail the query and
+     * leave a 'relation "settings...." does not exist' line in the Postgres log on every
+     * tick. A database that cannot be reached is not a GC2 database either.
+     *
+     * The catalog lookup cannot fail on a missing schema, so the check itself logs nothing.
+     */
+    public static function isGc2(Connection $connection): bool
+    {
+        try {
+            $model = new Model($connection);
+            $res = $model->prepare("SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = 'settings'");
+            $model->execute($res);
+            return $res->fetchColumn() !== false;
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /**
      * Retrieves a list of all schemas in the database along with the count of their geometry columns.
      *
      * @return array Returns an associative array containing the success status, relevant data, and,

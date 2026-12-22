@@ -13,8 +13,8 @@ Config (app/conf/App.php):
 ```php
 "gc2scheduler" => [
     "proxy" => [
-    "url" => "http://user:secret@proxy.example.dk:3128",
-    "hosts" => ["wfs.example.dk", "*.kommune.dk"],
+        "url" => "http://user:secret@proxy.example.dk:3128",
+        "hosts" => ["wfs.example.dk", "*.kommune.dk"],
     ],
 ]
 ```
