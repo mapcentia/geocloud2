@@ -576,7 +576,7 @@ SQL;
         // read the whole log.
         $sqls[] = "CREATE INDEX IF NOT EXISTS workflow_table_version_idx ON settings.workflow (f_schema_name, f_table_name, version_gid, created DESC)";
         $sqls[] = <<<'SQL'
-CREATE OR REPLACE FUNCTION _gc2_function_event() RETURNS TRIGGER AS $$
+CREATE OR REPLACE FUNCTION _gc2_notify_transaction() RETURNS TRIGGER AS $$
 DECLARE
   t text;
   snap jsonb := null;
