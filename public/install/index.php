@@ -54,7 +54,7 @@ App::$param['host'] = App::$param['host'] ?? App::$param['protocol'] . "://" . $
 <body class="d-flex flex-column min-vh-100">
 <main class='container py-4 flex-grow-1'>
     <h1 class="mb-3">GC2 Installation Overview</h1>
-    <p class="text-muted">This page checks your environment and lists PostgreSQL databases. For each database, you can install required PostGIS extensions and GC2 schemas if missing.</p>
+    <p class="text-muted">This page checks your environment and lists PostgreSQL databases. You can create the GC2 system databases and run their migrations, and for each other database you can install required PostGIS extensions and GC2 schemas if missing.</p>
     <div class="d-flex justify-content-end mb-3">
         <a class="btn btn-primary" href="createdb.php"><i class="bi bi-plus-lg"></i> Create new database</a>
     </div>
@@ -92,14 +92,45 @@ App::$param['host'] = App::$param['host'] ?? App::$param['protocol'] . "://" . $
         $arr = $dbList->listAllDbs();
         $i = 1;
         $systemDbs = ['mapcentia', 'gc2scheduler', 'rdsadmin'];
-        // Check presence of required 'mapcentia' database
-        $hasMapcentia = in_array('mapcentia', $arr['data'] ?? [], true);
-        if (!$hasMapcentia) {
-            echo "<div class='alert alert-warning d-flex justify-content-between align-items-center' role='alert'>";
-            echo "<div><strong>mapcentia</strong> database is missing. This database stores GC2 users and related metadata.</div>";
-            echo "<a class='btn btn-sm btn-primary' href='userdatabase.php'>Create database</a>";
-            echo "</div>";
+        // The system databases: create them and (re)run their migrations from systemdatabase.php
+        $systemInfo = [
+            'mapcentia' => ['GC2 users and related metadata', 'users'],
+            'gc2scheduler' => ['Scheduler jobs and the registry of their runs', 'jobs'],
+        ];
+        echo "<h2 class='h4'>System databases</h2>";
+        echo "<div class='table-responsive mb-4'>";
+        echo "<table class='table table-striped align-middle'>";
+        echo "<thead><tr><th>Database</th><th>Purpose</th><th>Status</th><th>Action</th></tr></thead><tbody>";
+        foreach ($systemInfo as $sysDb => [$purpose, $baseTable]) {
+            $state = 'missing';
+            if (in_array($sysDb, $arr['data'] ?? [], true)) {
+                $state = 'empty';
+                $sysConnection = new Connection(database: $sysDb);
+                try {
+                    $sysModel = new \app\inc\Model($sysConnection);
+                    $res = $sysModel->prepare("SELECT to_regclass(:t)");
+                    $sysModel->execute($res, ['t' => 'public.' . $baseTable]);
+                    if ($res->fetchColumn() !== null) {
+                        $state = 'ok';
+                    }
+                } catch (Throwable) {
+                    $state = 'unreachable';
+                } finally {
+                    \app\inc\Model::disconnect($sysConnection);
+                }
+            }
+            [$badge, $label, $btn, $action] = match ($state) {
+                'ok' => ['text-bg-success', 'OK', 'btn-outline-secondary', 'Run migrations'],
+                'empty' => ['text-bg-warning', 'Not set up', 'btn-primary', 'Install'],
+                'unreachable' => ['text-bg-danger', 'Cannot connect', 'btn-primary', 'Manage'],
+                default => ['text-bg-danger', 'Missing', 'btn-primary', 'Create database'],
+            };
+            echo "<tr><td>" . htmlspecialchars($sysDb) . "</td><td>" . htmlspecialchars($purpose) . "</td>";
+            echo "<td><span class='badge $badge'>$label</span></td>";
+            echo "<td><a class='btn $btn btn-sm' href='systemdatabase.php?db=" . urlencode($sysDb) . "'>$action</a></td></tr>";
         }
+        echo "</tbody></table></div>";
+        echo "<h2 class='h4'>Databases</h2>";
         echo "<div class='table-responsive'>";
         echo "<table class='table table-striped align-middle'>";
         echo "<thead><tr><th>Database</th><th>PostGIS</th><th>GC2 settings schema</th><th>Action</th></tr></thead><tbody>";

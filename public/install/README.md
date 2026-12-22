@@ -20,7 +20,7 @@ All installer pages are accessible via your browser.
 - Pages and workflow
   - 1) Index (overview): `index.php`
   - 2) Prepare a database for GC2: `prepare.php?db=...`
-  - 3) Create the global user database: `userdatabase.php`
+  - 3) Create and migrate the system databases: `systemdatabase.php`
 - Handled error codes and elevation prompts
 - Typical usage scenarios
 - Troubleshooting
@@ -77,7 +77,7 @@ What it does:
 - Lists PostgreSQL databases and, for each non-system DB, indicates:
   - PostGIS: OK / Missing
   - GC2 settings schema: OK / Missing
-- If `mapcentia` database is missing, shows a warning with a button to create it (`userdatabase.php`).
+- Lists the GC2 system databases `mapcentia` and `gc2scheduler` with their status (OK / Not set up / Missing) and a button to create them or run their migrations (`systemdatabase.php?db=<name>`).
 - For databases missing requirements, shows an “Install” action that links to `prepare.php?db=<name>`.
 
 System databases that are ignored by the prepare action include: `template0`, `template1`, `postgres`, `postgis_template`, `mapcentia`, `gc2scheduler`, `rdsadmin`.
@@ -105,36 +105,34 @@ Steps performed:
 You can always return to the overview with the “Back to overview” button.
 
 
-### 3) Create the global user database: `public/install/userdatabase.php`
-This page ensures the global `mapcentia` database exists and applies migrations.
+### 3) Create and migrate the system databases: `public/install/systemdatabase.php?db=<name>`
+`<name>` is `mapcentia` (the global user database) or `gc2scheduler` (the scheduler's jobs and run registry). Any other name gives a 404.
 
-Steps performed:
-1) Connect to the cluster (default database).
-   - If connection fails, an elevation form is shown.
-2) Create `mapcentia` if missing (using `public/install/sql/createUserDatabase.sql`).
+Opening the page only shows the state of the database. Pressing the button:
+1) Creates the database if it is missing (`CREATE DATABASE ... TEMPLATE=template0`).
    - Duplicate database (SQLSTATE `42P04`) is treated as already existing.
-   - Insufficient privileges (SQLSTATE `42501`) triggers the elevation prompt.
-3) Connect to `mapcentia`.
-   - Connection failure (SQLSTATE `08006`) triggers the elevation prompt.
-4) Ensure the `users` table exists (using `public/install/sql/createUserTable.sql`).
-5) Run GC2 migrations for the `mapcentia` database (`app/migration/Sql::mapcentia()`).
-6) Finish with a success message and a link back to the overview.
+   - Any other failure, e.g. insufficient privileges (SQLSTATE `42501`), shows the elevation form.
+2) Creates the base table (`sql/createUserTable.sql` or `sql/createSchedulerTable.sql`).
+3) Runs the migrations from `app/migration/Sql::mapcentia()` or `Sql::gc2scheduler()`. Each statement shows an OK or SKIP badge; SKIP normally means the change is already applied (hover the badge for the reason).
+4) Checks that the required tables exist (`users`, or `jobs` and `started_jobs`). If they do not, the elevation form is shown so the run can be retried.
 
-Note: For `userdatabase.php` there is no special first/last script requirement.
+The page can be run again at any time, e.g. after an upgrade of GC2, to apply new migrations.
+
+`public/install/userdatabase.php` is kept for old links and is the same page for `mapcentia`.
 
 
 ## Handled error codes and elevation prompts
 The installer inspects exception codes/messages and reacts to specific SQLSTATEs:
 - `42501` insufficient_privilege: Shows an elevation form to provide higher-privileged PostgreSQL credentials.
 - `42P06` duplicate_schema: Treated as a non-fatal “already exists” condition during schema creation.
-- `42P04` duplicate_database: Treated as a non-fatal “already exists” condition when creating `mapcentia`.
-- `08006` connection_failure: When trying to connect to `mapcentia`, prompts for credentials to retry.
+- `42P04` duplicate_database: Treated as a non-fatal “already exists” condition when creating `mapcentia` or `gc2scheduler`.
+- Connection failures to a system database (e.g. `08006`) prompt for credentials to retry.
 
 
 ## Typical usage scenarios
 - Fresh setup:
   1) Visit `/install/index.php` and verify environment checks.
-  2) If prompted, click “Create database” to create `mapcentia` and run its migrations.
+  2) Under “System databases”, create `mapcentia` and `gc2scheduler` and run their migrations.
   3) For each data database you want to enable for Centia.io, click “Install” to open `prepare.php?db=<name>` and follow the steps.
   4) After a successful prepare, create the owner user when prompted.
 
@@ -147,7 +145,7 @@ The installer inspects exception codes/messages and reacts to specific SQLSTATEs
 
 ## Troubleshooting
 - I get insufficient privileges (SQLSTATE 42501):
-  - Provide a PostgreSQL superuser or a role that can create extensions, schemas, and (for `userdatabase.php`) databases.
+  - Provide a PostgreSQL superuser or a role that can create extensions, schemas, and (for `systemdatabase.php`) databases.
 
 - The first/last post-install scripts fail in `prepare.php`:
   - Use the “Re-run scripts” button. It can take a couple of re-runs depending on ordering or dependencies.
@@ -186,7 +184,9 @@ The installer inspects exception codes/messages and reacts to specific SQLSTATEs
 ## File map
 - `public/install/index.php` — Overview and checks, per-database status, and links to actions.
 - `public/install/prepare.php` — Prepare a specific database: create extensions, GC2 schema, run post-install scripts, and create owner user.
-- `public/install/userdatabase.php` — Create and migrate the global `mapcentia` database.
+- `public/install/systemdatabase.php` — Create and migrate the system databases `mapcentia` and `gc2scheduler`.
+- `public/install/userdatabase.php` — Old URL for `systemdatabase.php?db=mapcentia`.
 - `public/install/sql/createSettings.sql` — SQL for creating the GC2 settings schema.
-- `public/install/sql/createUserDatabase.sql` — SQL for creating the `mapcentia` database (used by `userdatabase.php`).
+- `public/install/sql/createUserDatabase.sql` — SQL for creating the `mapcentia` database (no longer used by the installer; `systemdatabase.php` issues `CREATE DATABASE` itself).
 - `public/install/sql/createUserTable.sql` — SQL for creating the base `users` table in `mapcentia`.
+- `public/install/sql/createSchedulerTable.sql` — SQL for creating the base `jobs` table in `gc2scheduler`.
